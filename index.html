@@ -154,6 +154,7 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <canvas id="view" tabindex="0" aria-label="3D-вид квартиры"></canvas>
       <div class="crosshair" id="crosshair" hidden></div>
       <div class="overlay-help"><span id="help3d"></span></div>
+      <div id="credits" hidden style="position:absolute;right:8px;top:8px;max-width:60%;font-size:10px;color:#fff;background:rgba(0,0,0,.45);padding:3px 6px;border-radius:4px;pointer-events:none"></div>
     </div>
   </section>
 </main>
@@ -193,6 +194,14 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <span class="chip" id="g-hour-out"></span>
       <span class="chip" id="g-sun"></span>
     </div>
+    <h2 style="font-size:14px">Окружение: Google Photorealistic 3D Tiles</h2>
+    <p>Нужен ваш API-ключ Google Cloud с включённым Map Tiles API. Ключ хранится только в этом браузере и не попадает в JSON плана. Работает на сайте (GitHub Pages или локальный сервер), внутри артефакта Claude внешние карты заблокированы.</p>
+    <div class="row">
+      <label class="field" for="g-key">API-ключ<input id="g-key" type="password" autocomplete="off" spellcheck="false" style="width:260px"></label>
+      <label class="field" for="g-tiles"><input id="g-tiles" type="checkbox">Показать окружение</label>
+      <label class="field" for="g-cut"><input id="g-cut" type="checkbox">Вырезать дом на месте квартиры</label>
+      <span class="chip" id="g-tiles-status"></span>
+    </div>
     <div class="row"><label class="field" for="g-on"><input id="g-on" type="checkbox">Солнце по месту и времени</label><span style="flex:1"></span><button id="g-close" class="on">Готово</button></div>
   </div>
 </div>
@@ -201,7 +210,8 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
 } }
 </script>
 <script type="module">
@@ -1107,10 +1117,10 @@ renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 500);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 20000);
 camera.rotation.order = 'YXZ';
 const controls = new OrbitControls(camera, c3d);
-controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1; controls.maxDistance = 120;
+controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1; controls.maxDistance = 3000;
 
 const hemi = new THREE.HemisphereLight(0xf4f7ff, 0x8a7d6c, 1.4); scene.add(hemi);
 const amb = new THREE.AmbientLight(0xffffff, 0.35); scene.add(amb);
@@ -1246,7 +1256,8 @@ function build3D() {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), M.ground);
   // этаж: земля опускается, под квартирой — корпус дома
   const gy = -Math.max(0, (S.geo.floor || 1) - 1) * (S.geo.floorH || 3) - 0.02;
-  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); ground.receiveShadow = true; group.add(ground);
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); ground.receiveShadow = true; ground.visible = !tiles; group.add(ground);
+  if (gy !== groundY) { groundY = gy; if (tiles) placeTiles(); }
   if (gy < -0.5) box(cx, cz, gy, -0.01, b.x1 - b.x0 + 0.4, b.y1 - b.y0 + 0.4, 0, M.building);
   ceilings = [];
   if (ROOMS.length) {
@@ -1412,7 +1423,82 @@ function fillGeo() {
   $('#g-floor').value = g.floor; $('#g-fh').value = g.floorH; $('#g-date').value = g.date; $('#g-hour').value = g.hour; $('#g-on').checked = g.on;
   $('#g-hour-out').textContent = fmtHour(g.hour); updateSun();
 }
-$('#b-geo').addEventListener('click', () => { fillGeo(); geoModal.hidden = false; });
+$('#b-geo').addEventListener('click', () => {
+  fillGeo();
+  try { $('#g-key').value = localStorage.getItem(KEY_STORE) || ''; } catch (err) {}
+  $('#g-tiles').checked = !!S.geo.tiles; $('#g-cut').checked = S.geo.cut !== false;
+  geoModal.hidden = false;
+});
+
+/* ---------- Реальное окружение: Google Photorealistic 3D Tiles ---------- */
+// Библиотека 3d-tiles-renderer грузится только при включении. Тайлы ставятся так, что точка (lat, lon) оказывается
+// в центре квартиры на уровне земли, а север совпадает с компасом чертежа. Реальный дом на месте квартиры вырезается шейдером.
+const KEY_STORE = 'plan3d.googleKey';
+let tiles = null, tilesRoot = null, groundY = -0.02, groundFix = null, tilesLib = null;
+const cutU = { cutMin: { value: new THREE.Vector3() }, cutMax: { value: new THREE.Vector3() }, cutOn: { value: 0 } };
+function tilesStatus(t) { const el = document.getElementById('g-tiles-status'); if (el) el.textContent = t; }
+async function startTiles() {
+  let key = ''; try { key = localStorage.getItem(KEY_STORE) || ''; } catch (err) {}
+  if (!key) { tilesStatus('Введите API-ключ'); S.geo.tiles = false; $('#g-tiles').checked = false; return; }
+  stopTiles(); tilesStatus('Загружаю…');
+  try {
+    tilesLib = tilesLib || await import('https://cdn.jsdelivr.net/npm/3d-tiles-renderer@0.3.30/src/index.js');
+  } catch (err) { tilesStatus('Не удалось загрузить библиотеку: здесь внешние скрипты заблокированы'); return; }
+  tiles = new tilesLib.GoogleTilesRenderer(key);
+  tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
+  tiles.addEventListener('load-model', ({ scene: m }) => m.traverse(o => { if (o.material) patchCut(o.material); if (o.isMesh) o.receiveShadow = true; }));
+  tiles.addEventListener('load-tile-set', () => tilesStatus('Окружение загружено'));
+  tiles.errorTarget = 12;
+  tilesRoot = new THREE.Group(); tilesRoot.add(tiles.group); scene.add(tilesRoot);
+  placeTiles(); need3D = true; save();
+}
+function stopTiles() {
+  if (tiles) { tilesRoot.remove(tiles.group); scene.remove(tilesRoot); tiles.dispose(); }
+  tiles = null; tilesRoot = null; groundFix = null; $('#credits').hidden = true; need3D = true;
+}
+function placeTiles() {
+  if (!tiles) return;
+  const g = S.geo, b = planBounds(), cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2, th = g.north * Math.PI / 180;
+  tiles.setLatLonToYUp(g.lat * Math.PI / 180, g.lon * Math.PI / 180);
+  // у тайлов X — север, Z — восток; поворачиваем к компасу чертежа
+  tilesRoot.rotation.set(0, Math.PI / 2 - th, 0);
+  tilesRoot.position.set(cx, groundY, cz);
+  groundFix = { tries: 0, cx, cz }; updateCut();
+}
+// посадка на рельеф: луч сверху вниз в центре квартиры
+const ray = new THREE.Raycaster();
+function fixGround() {
+  if (tiles && !tiles.userData_err) {
+    const root = tiles.tileSets && tiles.tileSets[tiles.rootURL];
+    if (root instanceof Error) {
+      stopTiles(); S.geo.tiles = false; save(); const cb = document.getElementById('g-tiles'); if (cb) cb.checked = false;
+      tilesStatus('Google отклонил запрос: проверьте ключ, Map Tiles API и ограничения ключа по сайту'); return;
+    }
+  }
+  if (!groundFix || !tiles) return;
+  if (++groundFix.tries > 600) { groundFix = null; return; }
+  if (groundFix.tries % 30) return;
+  tilesRoot.updateMatrixWorld(true);
+  ray.set(new THREE.Vector3(groundFix.cx, tilesRoot.position.y + 2000, groundFix.cz), new THREE.Vector3(0, -1, 0));
+  const hit = ray.intersectObject(tiles.group, true)[0];
+  if (hit) { tilesRoot.position.y += groundY - hit.point.y; groundFix = null; tilesStatus('Окружение загружено'); updateCut(); }
+}
+function updateCut() {
+  const b = planBounds(), pad = 1.5, top = S.wallHeight + 40;
+  cutU.cutMin.value.set(b.x0 - pad, groundY + 0.3, b.y0 - pad); cutU.cutMax.value.set(b.x1 + pad, top, b.y1 + pad);
+  cutU.cutOn.value = S.geo.cut === false ? 0 : 1;
+}
+function patchCut(mat) {
+  if (mat.userData.cut) return; mat.userData.cut = true;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, cutU);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW; uniform vec3 cutMin; uniform vec3 cutMax; uniform float cutOn;')
+      .replace('void main() {', 'void main() {\n if (cutOn > 0.5 && all(greaterThan(vCutW, cutMin)) && all(lessThan(vCutW, cutMax))) discard;');
+  };
+  mat.needsUpdate = true;
+}
 $('#g-close').addEventListener('click', () => { geoModal.hidden = true; });
 let geoCommitted = false;
 geoModal.addEventListener('input', (e) => {
@@ -1427,6 +1513,10 @@ geoModal.addEventListener('input', (e) => {
   if (id === 'g-date' && e.target.value) g.date = e.target.value;
   if (id === 'g-hour' && isFinite(v)) { g.hour = v; $('#g-hour-out').textContent = fmtHour(v); }
   if (id === 'g-on') g.on = e.target.checked;
+  if (id === 'g-key') { try { localStorage.setItem(KEY_STORE, e.target.value.trim()); } catch (err) {} }
+  if (id === 'g-tiles') { g.tiles = e.target.checked; g.tiles ? startTiles() : stopTiles(); }
+  if (id === 'g-cut') { g.cut = e.target.checked; updateCut(); }
+  if (tiles && (id === 'g-lat' || id === 'g-lon' || id === 'g-north' || id === 'g-floor' || id === 'g-fh')) placeTiles();
   save(); updateSun(); draw2D();
 });
 geoModal.addEventListener('change', () => { geoCommitted = false; });
@@ -1436,6 +1526,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme)
 new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 const clock = new THREE.Clock(); let mapTick = 0;
+let creditTick = 0;
 function tick() {
   const dt = Math.min(0.05, clock.getDelta());
   if (need3D) { build3D(); need3D = false; }
@@ -1455,6 +1546,10 @@ function tick() {
     }
     if (++mapTick % 3 === 0) draw2D();
   } else controls.update();
+  if (tiles) {
+    tiles.setResolutionFromRenderer(camera, renderer); camera.updateMatrixWorld(); tiles.update(); fixGround();
+    if (++creditTick % 30 === 0) { const cr = tiles.getCreditsString(); const el = $('#credits'); el.hidden = false; el.textContent = 'Google' + (cr ? ' · ' + cr : ''); }
+  }
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
@@ -1463,7 +1558,7 @@ function tick() {
 computeRooms();
 setTool('select');
 updateButtons(); updateHelp();
-requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); });
+requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); if (S.geo.tiles) startTiles(); });
 window.__plan3d = { get rooms() { return ROOMS.map(r => [r.label ? r.label.text : "?", +r.area.toFixed(2)]); }, get state() { return S; }, get underlay() { return UL; }, view, setMode, setTool };
 </script>
 </html>
