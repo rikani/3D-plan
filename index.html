@@ -1,0 +1,1469 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Планировка в 3D</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: инструментальная панель сверху, ниже два листа рядом — чертёж (2D) и макет (3D); на телефоне листы друг под другом */
+:root {
+  --paper: #eef2f5;
+  --sheet: #fbfcfd;
+  --ink: #1b2531;
+  --muted: #5a6877;
+  --line: #d3dbe3;
+  --grid: #e4eaf0;
+  --grid-major: #c9d4de;
+  --wall: #26313d;
+  --accent: #1d5bc9;
+  --accent-soft: #dce7fa;
+  --accent-ink: #ffffff;
+  --danger: #b8382c;
+  --door: #a8692e;
+  --window: #2f86cf;
+  --sky: #d9e2ea;
+  --f-parquet: #d9b98c; --f-tile: #9fc2d6; --f-deck: #b98b5a; --f-stone: #8f979f;
+  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #10161d; --sheet: #161e27; --ink: #e2e8ee; --muted: #93a2b1; --line: #29343f;
+    --grid: #1b242e; --grid-major: #26323e; --wall: #d4dde6; --accent: #78a5f3; --accent-soft: #1f2f4a;
+    --accent-ink: #0c1420; --danger: #ef7d70; --door: #d49a5c; --window: #6cb6f0; --sky: #1b232d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #10161d; --sheet: #161e27; --ink: #e2e8ee; --muted: #93a2b1; --line: #29343f;
+  --grid: #1b242e; --grid-major: #26323e; --wall: #d4dde6; --accent: #78a5f3; --accent-soft: #1f2f4a;
+  --accent-ink: #0c1420; --danger: #ef7d70; --door: #d49a5c; --window: #6cb6f0; --sky: #1b232d;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--font-ui); font-size: 14px;
+  display: grid; grid-template-rows: auto 1fr; gap: 10px;
+  padding-block: 10px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  box-sizing: border-box; overflow: hidden;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.brand { font-weight: 600; font-size: 15px; letter-spacing: 0.01em; margin-right: 4px; }
+.brand small { display: block; font-weight: 400; font-size: 11px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.sep { width: 1px; align-self: stretch; background: var(--line); }
+button {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--sheet);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+button:hover { border-color: var(--muted); }
+button:disabled { opacity: 0.45; cursor: default; border-color: var(--line); }
+button:focus-visible, input:focus-visible, textarea:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.warn { color: var(--danger); border-color: var(--danger); }
+kbd { font-family: var(--font-data); font-size: 10px; opacity: 0.65; }
+main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; }
+.pane { position: relative; background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 44px; }
+/* панель свойств держит постоянную высоту, чтобы чертёж не прыгал при выделении */
+#inspector { min-height: 82px; align-content: flex-start; }
+.pane-title { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.stage { position: relative; flex: 1; min-height: 0; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#plan { cursor: crosshair; }
+.field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.field select { font: inherit; font-size: 12px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 3px 4px; }
+.field input[type=checkbox] { width: auto; }
+.field input { width: 64px; font: inherit; font-family: var(--font-data); font-size: 12px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }
+.chip { font-family: var(--font-data); font-size: 12px; color: var(--ink); background: var(--accent-soft); border-radius: 4px; padding: 2px 6px; }
+.foot { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.foot .coords { font-family: var(--font-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.overlay-help { position: absolute; left: 10px; bottom: 10px; right: 10px; pointer-events: none; display: flex; justify-content: center; }
+.overlay-help span { background: color-mix(in srgb, var(--sheet) 88%, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12px; color: var(--ink); }
+.crosshair { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; pointer-events: none; }
+.crosshair::before, .crosshair::after { content: ""; position: absolute; background: #fff; mix-blend-mode: difference; }
+.crosshair::before { left: 4px; top: 0; width: 2px; height: 10px; }
+.crosshair::after { top: 4px; left: 0; height: 2px; width: 10px; }
+.modal { position: fixed; inset: 0; background: color-mix(in srgb, var(--ink) 35%, transparent); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.modal-card { background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; padding: 16px; width: min(640px, 100%); display: grid; gap: 10px; }
+.modal-card h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.modal-card p { margin: 0; color: var(--muted); font-size: 13px; }
+.modal-card textarea { width: 100%; height: 240px; font-family: var(--font-data); font-size: 11px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--sheet); border-radius: 6px; padding: 8px 12px; font-size: 13px; z-index: 30; }
+@media (max-width: 860px) {
+  body { overflow: auto; height: auto; }
+  main { grid-template-columns: 1fr; grid-auto-rows: minmax(420px, 70vh); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header>
+  <div class="brand">Планировка в 3D<small>чертёж → модель</small></div>
+  <div class="group" role="toolbar" aria-label="Инструменты">
+    <button data-tool="select" id="t-select">Выбор <kbd>V</kbd></button>
+    <button data-tool="wall" id="t-wall">Стена <kbd>W</kbd></button>
+    <button data-tool="room" id="t-room">Комната <kbd>R</kbd></button>
+    <button data-tool="balcony" id="t-balcony">Балкон <kbd>B</kbd></button>
+    <button data-tool="door" id="t-door">Дверь <kbd>D</kbd></button>
+    <button data-tool="arch" id="t-arch">Проём <kbd>P</kbd></button>
+    <button data-tool="slide" id="t-slide">Раздвижная <kbd>S</kbd></button>
+    <button data-tool="window" id="t-window">Окно <kbd>O</kbd></button>
+    <button data-tool="column" id="t-column">Колонна <kbd>C</kbd></button>
+    <button data-tool="label" id="t-label">Подпись <kbd>T</kbd></button>
+  </div>
+  <div class="sep"></div>
+  <div class="group" aria-label="Подложка">
+    <button id="b-underlay">Подложка…</button>
+    <input type="file" id="ul-file" accept="image/*" hidden>
+    <button data-tool="scale" id="t-scale">Масштаб <kbd>M</kbd></button>
+    <button data-tool="ulmove" id="t-ulmove">Сдвиг подложки</button>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <button id="b-undo" title="Отменить последнее действие (Ctrl+Z)" aria-label="Отменить">↶ Отменить <kbd>Ctrl+Z</kbd></button>
+    <button id="b-redo" title="Вернуть отменённое (Ctrl+Y или Ctrl+Shift+Z)" aria-label="Повторить">↷ Повторить <kbd>Ctrl+Y</kbd></button>
+    <button id="b-fit">Вписать план</button>
+    <button id="b-sample">Пример</button>
+    <button id="b-clear">Очистить</button>
+    <button id="b-json">Сохранить / загрузить</button>
+  </div>
+</header>
+
+<main>
+  <section class="pane" aria-label="Чертёж">
+    <div class="pane-head" id="inspector"></div>
+    <div class="stage"><canvas id="plan" tabindex="0" aria-label="Чертёж плана квартиры"></canvas></div>
+    <div class="foot"><span id="hint"></span><span class="coords" id="coords"></span></div>
+  </section>
+  <section class="pane" aria-label="3D-модель">
+    <div class="pane-head">
+      <span class="pane-title">3D-модель</span>
+      <div class="group">
+        <button id="m-orbit" class="on">Обзор</button>
+        <button id="m-walk">Прогулка</button>
+      </div>
+      <button id="b-ceil">Потолок: авто</button>
+      <button id="b-geo">Место и солнце</button>
+    </div>
+    <div class="stage" id="stage3d">
+      <canvas id="view" tabindex="0" aria-label="3D-вид квартиры"></canvas>
+      <div class="crosshair" id="crosshair" hidden></div>
+      <div class="overlay-help"><span id="help3d"></span></div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h2 id="modal-title">План в формате JSON</h2>
+    <p>Скопируйте текст, чтобы сохранить план. Чтобы загрузить план, вставьте JSON или выберите файл и нажмите «Загрузить».</p>
+    <textarea id="json-text" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="j-copy">Копировать</button>
+      <button id="j-file-btn">Выбрать файл…</button>
+      <input type="file" id="j-file" accept=".json,application/json" hidden>
+      <button id="j-load" class="on">Загрузить</button>
+      <span style="flex:1"></span>
+      <button id="j-close">Закрыть</button>
+    </div>
+  </div>
+</div>
+<div class="modal" id="geo-modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="geo-title">
+    <h2 id="geo-title">Где находится квартира</h2>
+    <p>Координаты можно скопировать из Google Maps: правый клик по дому, первая строка меню. Солнце в 3D светит так, как в этом месте в выбранные день и час.</p>
+    <div class="row">
+      <label class="field" for="g-lat">Широта<input id="g-lat" type="number" step="0.0001" style="width:96px"></label>
+      <label class="field" for="g-lon">Долгота<input id="g-lon" type="number" step="0.0001" style="width:96px"></label>
+      <label class="field" for="g-tz">Часовой пояс, UTC+<input id="g-tz" type="number" step="0.5" style="width:56px"></label>
+    </div>
+    <div class="row">
+      <label class="field" for="g-north">Север: поворот от верха чертежа, °<input id="g-north" type="number" step="1" style="width:64px"></label>
+      <label class="field" for="g-floor">Этаж<input id="g-floor" type="number" step="1" min="1" style="width:56px"></label>
+      <label class="field" for="g-fh">Высота этажа, м<input id="g-fh" type="number" step="0.05" style="width:64px"></label>
+    </div>
+    <div class="row">
+      <label class="field" for="g-date">Дата<input id="g-date" type="date" style="width:auto;font-family:var(--font-ui)"></label>
+      <label class="field" for="g-hour">Время<input id="g-hour" type="range" min="0" max="24" step="0.25" style="width:200px"></label>
+      <span class="chip" id="g-hour-out"></span>
+      <span class="chip" id="g-sun"></span>
+    </div>
+    <div class="row"><label class="field" for="g-on"><input id="g-on" type="checkbox">Солнце по месту и времени</label><span style="flex:1"></span><button id="g-close" class="on">Готово</button></div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ===================== Модель данных ===================== */
+// Единицы — метры. План: x вправо, y вниз. В 3D: x → x, y → z, высота → y.
+// wall: {id, ax, ay, bx, by, t}; opening: {id, wallId, type:'door'|'window', pos (центр от точки A), width, height, sill}
+const $ = (s) => document.querySelector(s);
+const STORE_KEY = 'plan3d.v1';
+const DEF = { door: { width: 0.9, height: 2.1, sill: 0 }, window: { width: 1.4, height: 1.4, sill: 0.9 },
+  arch: { width: 0.9, height: 2.1, sill: 0 }, slide: { width: 2.4, height: 2.2, sill: 0 } };
+const OP_NAME = { door: 'Дверь', window: 'Окно', arch: 'Проём', slide: 'Раздвижная дверь' };
+const PASSABLE = new Set(['door', 'arch', 'slide']);
+
+function samplePlan() {
+  const W = [
+    [0, 0, 9, 0, 0.25], [9, 0, 9, 7, 0.25], [9, 7, 0, 7, 0.25], [0, 7, 0, 0, 0.25],
+    [0, 4.2, 9, 4.2, 0.12], [5, 0, 5, 4.2, 0.12], [3.5, 4.2, 3.5, 7, 0.12], [6.5, 4.2, 6.5, 7, 0.12],
+  ];
+  const walls = W.map((w, i) => ({ id: i + 1, ax: w[0], ay: w[1], bx: w[2], by: w[3], t: w[4] }));
+  const O = [
+    [3, 'door', 4.0, 0.9], [5, 'door', 4.2, 0.8], [5, 'door', 5.8, 0.8], [7, 'door', 1.0, 0.8], [8, 'door', 1.0, 0.7],
+    [1, 'window', 2.5, 1.6], [1, 'window', 7.0, 1.4], [4, 'window', 1.4, 1.2], [2, 'window', 2.1, 1.2],
+  ];
+  const openings = O.map((o, i) => ({ id: 100 + i, wallId: o[0], type: o[1], pos: o[2], width: o[3], height: DEF[o[1]].height, sill: DEF[o[1]].sill }));
+  const labels = [['Гостиная', 2.5, 2.1], ['Спальня', 7, 2.1], ['Кухня', 1.75, 5.6], ['Прихожая', 5, 6.4], ['Санузел', 7.75, 5.6]]
+    .map((l, i) => ({ id: 300 + i, text: l[0], x: l[1], y: l[2] }));
+  return { walls, openings, columns: [], labels, wallHeight: 2.7, newWallT: 0.15, nextId: 400, start: { x: 5, y: 5.6 } };
+}
+
+function loadState() {
+  try { const raw = localStorage.getItem(STORE_KEY); if (raw) { const s = JSON.parse(raw); if (validState(s)) return s; } } catch (e) {}
+  return null;
+}
+function validState(s) { return s && Array.isArray(s.walls) && Array.isArray(s.openings); }
+function normalize(s) {
+  s.wallHeight = +s.wallHeight || 2.7; s.newWallT = +s.newWallT || 0.15;
+  s.geo = Object.assign({ on: true, lat: 55.7539, lon: 37.6208, tz: 3, north: 0, floor: 1, floorH: 3.0, date: new Date().toISOString().slice(0, 10), hour: 13 }, s.geo || {});
+  s.columns = Array.isArray(s.columns) ? s.columns : []; s.labels = Array.isArray(s.labels) ? s.labels : [];
+  s.nextId = Math.max(+s.nextId || 1, ...[...s.walls, ...s.openings, ...s.columns, ...s.labels].map(o => o.id + 1));
+  return s;
+}
+let S = normalize(loadState() || samplePlan());
+const hist = [], fut = [];
+let sel = null; // {kind:'wall'|'opening', id}
+// Снимок истории: план целиком + положение и вид подложки. Картинка подложки не копируется, хранится ссылка на неё.
+function snap() { return JSON.stringify(S); }
+function histEntry() { return { s: snap(), ul: UL ? { ...UL } : null, img: ulImg }; }
+function sameEntry(a, b) { return a.s === b.s && JSON.stringify(a.ul && { ...a.ul, src: 0 }) === JSON.stringify(b.ul && { ...b.ul, src: 0 }) && (a.ul && a.ul.src) === (b.ul && b.ul.src); }
+let futBefore = [];
+function commit() { hist.push(histEntry()); if (hist.length > 200) hist.shift(); futBefore = fut.slice(); fut.length = 0; updateButtons(); }
+// если действие ничего не изменило, убираем пустой шаг и возвращаем стек повтора
+function dropIfNoop() { if (hist.length && sameEntry(hist[hist.length - 1], histEntry())) { hist.pop(); fut.push(...futBefore); futBefore = []; updateButtons(); } }
+function restore(e) { S = normalize(JSON.parse(e.s)); UL = e.ul ? { ...e.ul } : null; ulImg = e.img; saveUnderlay(); sel = null; drawing = null; roomStart = null; scaleLine = null; changed(); }
+function undo() { if (!hist.length) { toast('Отменять больше нечего'); return; } fut.push(histEntry()); restore(hist.pop()); toast('Отменено'); }
+function redo() { if (!fut.length) { toast('Повторять нечего'); return; } hist.push(histEntry()); restore(fut.pop()); toast('Повторено'); }
+function save() { try { localStorage.setItem(STORE_KEY, snap()); } catch (e) {} }
+
+const wallById = (id) => S.walls.find(w => w.id === id);
+const wallH = (w) => (w && w.h > 0 ? w.h : S.wallHeight);
+function selObj() {
+  if (!sel) return null;
+  const list = { wall: S.walls, opening: S.openings, column: S.columns, label: S.labels }[sel.kind];
+  return list ? list.find(o => o.id === sel.id) || null : null;
+}
+const wlen = (w) => Math.hypot(w.bx - w.ax, w.by - w.ay);
+function wdir(w) { const L = wlen(w) || 1; return { x: (w.bx - w.ax) / L, y: (w.by - w.ay) / L }; }
+function proj(w, p) {
+  const L = wlen(w), d = wdir(w);
+  const s = (p.x - w.ax) * d.x + (p.y - w.ay) * d.y;
+  const sc = Math.max(0, Math.min(L, s));
+  return { s, sc, L, dist: Math.hypot(p.x - (w.ax + d.x * sc), p.y - (w.ay + d.y * sc)) };
+}
+const openingsOf = (w) => S.openings.filter(o => o.wallId === w.id).sort((a, b) => a.pos - b.pos);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function sanitize() {
+  S.openings = S.openings.filter(o => wallById(o.wallId));
+  for (const o of S.openings) {
+    const L = wlen(wallById(o.wallId));
+    o.width = clamp(o.width, 0.3, Math.max(0.3, L - 0.05));
+    o.pos = clamp(o.pos, o.width / 2, Math.max(o.width / 2, L - o.width / 2));
+    const wh = wallH(wallById(o.wallId));
+    o.height = clamp(o.height, 0.3, Math.max(0.3, wh - 0.05));
+    if (o.type === 'window') o.sill = clamp(o.sill, 0, Math.max(0, wh - o.height - 0.05)); else o.sill = 0;
+  }
+}
+
+// Разбиение стены на участки: глухие и проёмы. Глухие участки на концах удлиняются на половину толщины, чтобы закрыть углы.
+function wallSpans(w) {
+  const L = wlen(w), out = []; let cur = 0;
+  for (const o of openingsOf(w)) {
+    const s0 = Math.max(cur, o.pos - o.width / 2), s1 = Math.min(L, o.pos + o.width / 2);
+    if (s1 <= s0) continue;
+    if (s0 > cur) out.push({ s0: cur, s1: s0, kind: 'solid' });
+    out.push({ s0, s1, kind: o.type, o }); cur = s1;
+  }
+  if (cur < L) out.push({ s0: cur, s1: L, kind: 'solid' });
+  if (out.length && out[0].kind === 'solid') out[0].s0 = -w.t / 2;
+  if (out.length && out[out.length - 1].kind === 'solid') out[out.length - 1].s1 = L + w.t / 2;
+  return out;
+}
+
+function planBounds() {
+  if (!S.walls.length) return { x0: 0, y0: 0, x1: 6, y1: 4 };
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const pts = S.walls.flatMap(w => [[w.ax, w.ay], [w.bx, w.by]]).concat(S.columns.map(c => [c.x, c.y]));
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return { x0, y0, x1, y1 };
+}
+
+let need3D = true;
+/* ---------- Распознавание комнат ---------- */
+// Чертёж растеризуется сеткой 5 см: стены, проёмы и колонны — преграды, область, связанная с краем, — улица.
+// Каждая оставшаяся связная область — комната. Её пол и потолок собираются из прямоугольников сетки.
+const CELL = 0.05;
+const FLOORS = { parquet: 'Паркет', tile: 'Плитка', deck: 'Террасная доска', stone: 'Керамогранит' };
+let ROOMS = [], roomGrid = null;
+function guessFloor(t) { t = (t || '').toLowerCase(); if (/веранд|балкон|лодж|террас/.test(t)) return 'deck'; if (/сан|ван|туал|душ|wc|кух|постир/.test(t)) return 'tile'; if (/прихож|коридор|холл/.test(t)) return 'stone'; return 'parquet'; }
+function guessCeiling(t) { return !/балкон|террас|открыт/.test((t || '').toLowerCase()); }
+function roomAt(x, y) {
+  if (!roomGrid) return null; const G = roomGrid;
+  const ix = Math.floor((x - G.x0) / CELL), iy = Math.floor((y - G.y0) / CELL);
+  if (ix < 0 || iy < 0 || ix >= G.nx || iy >= G.ny) return null;
+  const id = G.g[iy * G.nx + ix]; return id > 0 ? ROOMS.find(r => r.id === id) || null : null;
+}
+function computeRooms() {
+  ROOMS = []; roomGrid = null;
+  if (S.walls.length < 3) return;
+  const b = planBounds(), m = 0.3, x0 = b.x0 - m, y0 = b.y0 - m;
+  const nx = Math.ceil((b.x1 - b.x0 + 2 * m) / CELL), ny = Math.ceil((b.y1 - b.y0 + 2 * m) / CELL);
+  if (nx * ny > 4e6) return;
+  const g = new Int32Array(nx * ny), pad = 0.01;
+  const mark = (bx0, by0, bx1, by1, test) => {
+    const i0 = Math.max(0, Math.floor((bx0 - x0) / CELL)), i1 = Math.min(nx - 1, Math.ceil((bx1 - x0) / CELL));
+    const j0 = Math.max(0, Math.floor((by0 - y0) / CELL)), j1 = Math.min(ny - 1, Math.ceil((by1 - y0) / CELL));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (test(x0 + (i + 0.5) * CELL, y0 + (j + 0.5) * CELL)) g[j * nx + i] = -1;
+  };
+  for (const w of S.walls) {
+    const L = wlen(w); if (L < 0.01) continue;
+    const d = wdir(w), e = w.t / 2 + pad;
+    mark(Math.min(w.ax, w.bx) - e, Math.min(w.ay, w.by) - e, Math.max(w.ax, w.bx) + e, Math.max(w.ay, w.by) + e, (px, py) => {
+      const rx = px - w.ax, ry = py - w.ay, sa = rx * d.x + ry * d.y, q = -rx * d.y + ry * d.x;
+      return sa >= -e && sa <= L + e && Math.abs(q) <= e;
+    });
+  }
+  for (const c of S.columns) mark(c.x - c.w / 2, c.y - c.d / 2, c.x + c.w / 2, c.y + c.d / 2, (px, py) => Math.abs(px - c.x) <= c.w / 2 + pad && Math.abs(py - c.y) <= c.d / 2 + pad);
+  const stack = new Int32Array(nx * ny);
+  const fill = (start, id) => {
+    let sp = 0, n = 0; stack[sp++] = start; g[start] = id;
+    while (sp) {
+      const k = stack[--sp], i = k % nx, j = (k - i) / nx; n++;
+      if (i > 0 && g[k - 1] === 0) { g[k - 1] = id; stack[sp++] = k - 1; }
+      if (i < nx - 1 && g[k + 1] === 0) { g[k + 1] = id; stack[sp++] = k + 1; }
+      if (j > 0 && g[k - nx] === 0) { g[k - nx] = id; stack[sp++] = k - nx; }
+      if (j < ny - 1 && g[k + nx] === 0) { g[k + nx] = id; stack[sp++] = k + nx; }
+    }
+    return n;
+  };
+  for (let i = 0; i < nx; i++) { if (!g[i]) fill(i, -2); if (!g[(ny - 1) * nx + i]) fill((ny - 1) * nx + i, -2); }
+  for (let j = 0; j < ny; j++) { if (!g[j * nx]) fill(j * nx, -2); if (!g[j * nx + nx - 1]) fill(j * nx + nx - 1, -2); }
+  let next = 1; const counts = {};
+  for (let k = 0; k < g.length; k++) if (g[k] === 0) { const id = next++; counts[id] = fill(k, id); }
+  // прямоугольники: склеиваем одинаковые горизонтальные отрезки соседних строк
+  const rects = {}; let open = new Map();
+  const close = (r) => (rects[r.id] = rects[r.id] || []).push({ x0: x0 + r.i0 * CELL, x1: x0 + r.i1 * CELL, y0: y0 + r.j0 * CELL, y1: y0 + r.j1 * CELL });
+  for (let j = 0; j < ny; j++) {
+    const cur = new Map(); let i = 0;
+    while (i < nx) {
+      const id = g[j * nx + i];
+      if (id > 0) { const st = i; while (i < nx && g[j * nx + i] === id) i++; const key = st + ',' + i + ',' + id; const r = open.get(key) || { id, i0: st, i1: i, j0: j, j1: j + 1 }; r.j1 = j + 1; cur.set(key, r); }
+      else i++;
+    }
+    for (const [k, r] of open) if (!cur.has(k)) close(r);
+    open = cur;
+  }
+  for (const r of open.values()) close(r);
+  for (const id in counts) {
+    const area = counts[id] * CELL * CELL; if (area < 0.4) continue;
+    const rs = rects[id] || []; let sx = 0, sy = 0;
+    for (const r of rs) { const a = (r.x1 - r.x0) * (r.y1 - r.y0); sx += (r.x0 + r.x1) / 2 * a; sy += (r.y0 + r.y1) / 2 * a; }
+    ROOMS.push({ id: +id, rects: rs, area, cx: sx / area, cy: sy / area, label: null });
+  }
+  roomGrid = { x0, y0, nx, ny, g };
+  for (const l of S.labels) { const r = roomAt(l.x, l.y); if (r && !r.label) r.label = l; }
+  for (const r of ROOMS) {
+    const t = r.label ? r.label.text : '';
+    r.floor = (r.label && r.label.floor) || guessFloor(t);
+    r.ceiling = r.label && typeof r.label.ceiling === 'boolean' ? r.label.ceiling : guessCeiling(t);
+    // точка для подписи площади: ближайшая к центру клетка комнаты
+    if (!roomAt(r.cx, r.cy) || roomAt(r.cx, r.cy).id !== r.id) {
+      let best = null, bd = Infinity;
+      for (const q of r.rects) { const px = clamp(r.cx, q.x0 + 0.2, q.x1 - 0.2), py = clamp(r.cy, q.y0 + 0.2, q.y1 - 0.2), dd = Math.hypot(px - r.cx, py - r.cy); if (dd < bd) { bd = dd; best = { px, py }; } }
+      if (best) { r.cx = best.px; r.cy = best.py; }
+    }
+  }
+}
+function changed() { sanitize(); computeRooms(); save(); draw2D(); need3D = true; renderInspector(); updateButtons(); }
+
+/* ===================== 2D-редактор ===================== */
+const cv = $('#plan'), ctx = cv.getContext('2d');
+const view = { scale: 60, ox: 40, oy: 40 };
+let tool = 'select';
+let cursor = null;        // мировая точка под курсором (после привязки)
+let rawCursor = null;
+let drawing = null;       // {x,y} начало текущего сегмента стены
+let roomStart = null;
+let drag = null;          // {type:'pan'|'end'|'opening', ...}
+let hoverOpening = null;  // кандидат на вставку проёма
+let shiftDown = false;
+
+/* ---------- Подложка: картинка плана под чертежом ---------- */
+// UL: {src, x, y (мировые координаты левого верхнего угла), mpp (метров на пиксель), opacity, visible}
+const UL_KEY = 'plan3d.underlay.v1';
+let UL = null, ulImg = null;
+let scaleLine = null;  // {a:{x,y}, b:{x,y}|null} — отрезок калибровки
+function saveUnderlay() {
+  try { if (UL) localStorage.setItem(UL_KEY, JSON.stringify(UL)); else localStorage.removeItem(UL_KEY); return true; }
+  catch (e) { return false; }
+}
+function setUnderlayImage(src, data, onReady) {
+  const img = new Image();
+  img.onload = () => { ulImg = img; UL = { src, ...data }; onReady && onReady(); draw2D(); renderInspector(); };
+  img.onerror = () => toast('Не получилось открыть картинку');
+  img.src = src;
+}
+function loadUnderlayFile(file) {
+  if (!file || !/^image\//.test(file.type)) { toast('Нужна картинка: PNG, JPG или WebP'); return; }
+  const r = new FileReader();
+  r.onload = () => {
+    const src0 = r.result, probe = new Image();
+    probe.onload = () => {
+      // уменьшаем большие сканы, чтобы подложка помещалась в хранилище браузера
+      const k = Math.min(1, 2400 / Math.max(probe.width, probe.height));
+      const c = document.createElement('canvas'); c.width = Math.round(probe.width * k); c.height = Math.round(probe.height * k);
+      c.getContext('2d').drawImage(probe, 0, 0, c.width, c.height);
+      const src = c.toDataURL('image/jpeg', 0.85);
+      const b = S.walls.length ? planBounds() : { x0: 0, y0: 0 };
+      // до калибровки считаем, что картинка шириной 12 м
+      commit();
+      setUnderlayImage(src, { x: b.x0, y: b.y0, mpp: 12 / c.width, opacity: 0.55, visible: true, w: c.width, h: c.height }, () => {
+        const ok = saveUnderlay();
+        fitTo({ x0: UL.x, y0: UL.y, x1: UL.x + UL.w * UL.mpp, y1: UL.y + UL.h * UL.mpp });
+        setTool('scale');
+        toast(ok ? 'Подложка загружена. Теперь задайте масштаб' : 'Подложка загружена, но слишком большая, чтобы сохраниться после перезагрузки');
+      });
+    };
+    probe.src = src0;
+  };
+  r.readAsDataURL(file);
+}
+function applyScale(realLen) {
+  if (!UL || !scaleLine || !scaleLine.b) return;
+  const a = scaleLine.a, b = scaleLine.b, d = Math.hypot(b.x - a.x, b.y - a.y);
+  if (d < 1e-4 || !(realLen > 0)) return;
+  const k = realLen / d;
+  commit();
+  UL.mpp *= k; UL.x = a.x + (UL.x - a.x) * k; UL.y = a.y + (UL.y - a.y) * k;
+  scaleLine = { a, b: { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k } };
+  saveUnderlay();
+  fitTo({ x0: UL.x, y0: UL.y, x1: UL.x + UL.w * UL.mpp, y1: UL.y + UL.h * UL.mpp });
+  toast(`Масштаб задан: картинка ${(UL.w * UL.mpp).toFixed(2)} × ${(UL.h * UL.mpp).toFixed(2)} м. Обводите стены`);
+  scaleLine = null; setTool('wall');
+}
+try { const raw = localStorage.getItem(UL_KEY); if (raw) { const d = JSON.parse(raw); if (d && d.src) setUnderlayImage(d.src, d); } } catch (e) {}
+
+const isOpeningTool = (t) => t === 'door' || t === 'window' || t === 'arch' || t === 'slide';
+const toWorld = (sx, sy) => ({ x: (sx - view.ox) / view.scale, y: (sy - view.oy) / view.scale });
+const toScreen = (x, y) => ({ x: view.ox + x * view.scale, y: view.oy + y * view.scale });
+// привязка при рисовании: 1 см
+const r05 = (v) => Math.round(v * 100) / 100;
+// шаг сдвига готовых элементов: 1 см, с Shift 10 см
+const WALL_DRAG_DELAY = 1000;
+const rMove = (v) => { const st = 0.01; return Math.round(Math.round(v / st) * st * 1000) / 1000; };
+
+function tokens() {
+  const cs = getComputedStyle(document.documentElement), g = (n) => cs.getPropertyValue(n).trim();
+  return { sheet: g('--sheet'), ink: g('--ink'), muted: g('--muted'), grid: g('--grid'), gridMajor: g('--grid-major'), wall: g('--wall'),
+    accent: g('--accent'), accentSoft: g('--accent-soft'), danger: g('--danger'), door: g('--door'), win: g('--window'), sky: g('--sky'), data: g('--font-data') };
+}
+
+function endpointsNear(p, tolPx, exclude) {
+  const tol = tolPx / view.scale; let best = null, bd = tol;
+  for (const w of S.walls) for (const e of ['a', 'b']) {
+    if (exclude && exclude.some(x => x.w === w && x.e === e)) continue;
+    const x = e === 'a' ? w.ax : w.bx, y = e === 'a' ? w.ay : w.by, d = Math.hypot(p.x - x, p.y - y);
+    if (d < bd) { bd = d; best = { x, y }; }
+  }
+  return best;
+}
+// Привязка точки. С Shift угол от точки from жёстко фиксируется на 0°, 45°, 90°…; без Shift углы, близкие к ним (±7°), тоже выравниваются.
+const ANG = Math.PI / 4;
+function lockAngle(from, p) {
+  const vx = p.x - from.x, vy = p.y - from.y, L = r05(Math.hypot(vx, vy)), sa = Math.round(Math.atan2(vy, vx) / ANG) * ANG;
+  return { x: Math.round((from.x + Math.cos(sa) * L) * 1000) / 1000, y: Math.round((from.y + Math.sin(sa) * L) * 1000) / 1000 };
+}
+function on45(from, q) { const a = Math.atan2(q.y - from.y, q.x - from.x); return Math.abs(a - Math.round(a / ANG) * ANG) < 0.01; }
+function snapPoint(p, { from = null, exclude = null } = {}) {
+  if (from && shiftDown && Math.hypot(p.x - from.x, p.y - from.y) > 0.02) {
+    const q = lockAngle(from, p), ep = endpointsNear(q, 12, exclude);
+    if (ep && on45(from, ep)) return { ...ep, snapped: true };
+    return q;
+  }
+  const ep = endpointsNear(p, 12, exclude);
+  if (ep) return { ...ep, snapped: true };
+  let q = { x: r05(p.x), y: r05(p.y) };
+  if (from) {
+    const vx = p.x - from.x, vy = p.y - from.y, len = Math.hypot(vx, vy);
+    if (len > 0.05) { const ang = Math.atan2(vy, vx), sa = Math.round(ang / ANG) * ANG; if (Math.abs(ang - sa) < 0.12) q = lockAngle(from, p); }
+  }
+  return q;
+}
+// угол отрезка в градусах для подписи
+const angDeg = (a, b) => { let d = Math.round(-Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI); if (d < 0) d += 360; return d % 360; };
+
+/* ---------- Балкон / веранда ---------- */
+// Прямоугольник с парапетом 1 м. Сторона, которая ложится на существующую стену дома, парапетом не становится.
+const PARAPET = { h: 1.0, t: 0.1 };
+function sideOnWall(p0, p1) {
+  const m = { x: (p0[0] + p1[0]) / 2, y: (p0[1] + p1[1]) / 2 }, L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+  const sd = { x: (p1[0] - p0[0]) / L, y: (p1[1] - p0[1]) / L };
+  return S.walls.some(w => {
+    const d = wdir(w); if (Math.abs(d.x * sd.y - d.y * sd.x) > 0.02) return false;
+    const pr = proj(w, m); return pr.s > 0 && pr.s < pr.L && pr.dist <= w.t / 2 + 0.06;
+  });
+}
+function addBalcony(pts) {
+  let skipped = 0;
+  for (let i = 0; i < 4; i++) {
+    const p0 = pts[i], p1 = pts[(i + 1) % 4];
+    if (sideOnWall(p0, p1)) { skipped++; continue; }
+    S.walls.push({ id: S.nextId++, ax: p0[0], ay: p0[1], bx: p1[0], by: p1[1], t: PARAPET.t, h: PARAPET.h });
+  }
+  const cx = (pts[0][0] + pts[2][0]) / 2, cy = (pts[0][1] + pts[2][1]) / 2;
+  const l = { id: S.nextId++, text: 'Балкон', x: Math.round(cx * 100) / 100, y: Math.round(cy * 100) / 100, floor: 'deck', ceiling: false };
+  S.labels.push(l); sel = { kind: 'label', id: l.id };
+  toast(skipped ? 'Балкон добавлен. Чтобы на него выйти, поставьте в стену дома дверь или «Раздвижную»' : 'Балкон добавлен. Пристройте его к стене дома, чтобы он стал отдельной зоной');
+}
+
+/* ---------- Сдвиг стены перпендикулярно себе вместе с примыкающими концами ---------- */
+// стена двигается одна: соседние стены, сходящиеся с ней в углу, остаются на месте
+function wallMoveGroup(w) { return [{ w, e: 'a', x: w.ax, y: w.ay }, { w, e: 'b', x: w.bx, y: w.by }]; }
+function applyWallOffset(group, n, off) {
+  for (const g of group) { const x = Math.round((g.x + n.x * off) * 1000) / 1000, y = Math.round((g.y + n.y * off) * 1000) / 1000; if (g.e === 'a') { g.w.ax = x; g.w.ay = y; } else { g.w.bx = x; g.w.by = y; } }
+}
+function nudgeSelected(dx, dy) {
+  const o = selObj(); if (!o) return;
+  commit();
+  if (sel.kind === 'wall') {
+    applyWallOffset(wallMoveGroup(o), { x: dx, y: dy }, 1);
+  } else if (sel.kind === 'opening') {
+    const w = wallById(o.wallId), d = wdir(w); o.pos += dx * d.x + dy * d.y;
+  } else { o.x = Math.round((o.x + dx) * 1000) / 1000; o.y = Math.round((o.y + dy) * 1000) / 1000; }
+  changed(); dropIfNoop();
+}
+
+function hitTest(p) {
+  const tol = 8 / view.scale;
+  for (const l of S.labels) { const sp = toScreen(l.x, l.y), q = toScreen(p.x, p.y); if (Math.abs(sp.x - q.x) < Math.max(24, l.text.length * 4.5) && Math.abs(sp.y - q.y) < 10) return { kind: 'label', o: l }; }
+  for (const c of S.columns) if (Math.abs(p.x - c.x) <= c.w / 2 + tol && Math.abs(p.y - c.y) <= c.d / 2 + tol) return { kind: 'column', o: c };
+  for (const o of S.openings) {
+    const w = wallById(o.wallId), pr = proj(w, p);
+    if (Math.abs(pr.s - o.pos) <= o.width / 2 && pr.dist <= w.t / 2 + tol) return { kind: 'opening', o };
+  }
+  if (tool === 'select') {
+    const ep = endpointsNear(p, 9);
+    if (ep) {
+      const group = [];
+      for (const w of S.walls) { if (Math.hypot(w.ax - ep.x, w.ay - ep.y) < 1e-3) group.push({ w, e: 'a' }); if (Math.hypot(w.bx - ep.x, w.by - ep.y) < 1e-3) group.push({ w, e: 'b' }); }
+      return { kind: 'end', group, pt: ep };
+    }
+  }
+  let best = null, bd = Infinity;
+  for (const w of S.walls) { const pr = proj(w, p); if (pr.s >= -tol && pr.s <= pr.L + tol && pr.dist <= w.t / 2 + tol && pr.dist < bd) { bd = pr.dist; best = w; } }
+  return best ? { kind: 'wall', w: best } : null;
+}
+
+function openingCandidate(p, type) {
+  const tol = 14 / view.scale; let best = null, bd = Infinity;
+  for (const w of S.walls) { const pr = proj(w, p); if (pr.s >= 0 && pr.s <= pr.L && pr.dist <= w.t / 2 + tol && pr.dist < bd) { bd = pr.dist; best = { w, pr }; } }
+  if (!best) return null;
+  const { w, pr } = best, width = DEF[type].width;
+  if (pr.L < width + 0.1) return { w, pos: pr.L / 2, width, ok: false };
+  const pos = clamp(r05(pr.s), width / 2 + 0.05, pr.L - width / 2 - 0.05);
+  const ok = !openingsOf(w).some(o => Math.abs(o.pos - pos) < (o.width + width) / 2 + 0.05);
+  return { w, pos, width, ok };
+}
+
+function quad(w, s0, s1, half) {
+  const d = wdir(w), n = { x: -d.y, y: d.x };
+  const P = (s, k) => toScreen(w.ax + d.x * s + n.x * half * k, w.ay + d.y * s + n.y * half * k);
+  return [P(s0, -1), P(s1, -1), P(s1, 1), P(s0, 1)];
+}
+function fillQuad(q, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(q[0].x, q[0].y); for (let i = 1; i < 4; i++) ctx.lineTo(q[i].x, q[i].y); ctx.closePath(); ctx.fill(); }
+
+function draw2D() {
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const c = tokens();
+  ctx.fillStyle = c.sheet; ctx.fillRect(0, 0, W, H);
+
+  // сетка: 10 см и 1 м
+  const tl = toWorld(0, 0), br = toWorld(W, H);
+  const gridLines = (step, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = Math.floor(tl.x / step) * step; x <= br.x; x += step) { const sx = Math.round(toScreen(x, 0).x) + 0.5; ctx.moveTo(sx, 0); ctx.lineTo(sx, H); }
+    for (let y = Math.floor(tl.y / step) * step; y <= br.y; y += step) { const sy = Math.round(toScreen(0, y).y) + 0.5; ctx.moveTo(0, sy); ctx.lineTo(W, sy); }
+    ctx.stroke();
+  };
+  if (view.scale * 0.1 >= 7) gridLines(0.1, c.grid);
+  gridLines(1, c.gridMajor);
+
+  if (UL && ulImg && UL.visible) {
+    const p0 = toScreen(UL.x, UL.y);
+    ctx.globalAlpha = UL.opacity; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(ulImg, p0.x, p0.y, UL.w * UL.mpp * view.scale, UL.h * UL.mpp * view.scale);
+    ctx.globalAlpha = 1;
+  }
+
+  // комнаты: заливка по типу пола
+  const tint = { parquet: getComputedStyle(document.documentElement).getPropertyValue('--f-parquet'), tile: getComputedStyle(document.documentElement).getPropertyValue('--f-tile'), deck: getComputedStyle(document.documentElement).getPropertyValue('--f-deck'), stone: getComputedStyle(document.documentElement).getPropertyValue('--f-stone') };
+  ctx.globalAlpha = 0.22;
+  for (const r of ROOMS) { ctx.fillStyle = tint[r.floor]; for (const q of r.rects) { const a = toScreen(q.x0, q.y0); ctx.fillRect(a.x, a.y, (q.x1 - q.x0) * view.scale + 0.5, (q.y1 - q.y0) * view.scale + 0.5); } }
+  ctx.globalAlpha = 1;
+
+  // стены
+  for (const w of S.walls) {
+    const selected = sel && sel.kind === 'wall' && sel.id === w.id;
+    const color = selected ? c.accent : c.wall;
+    for (const sp of wallSpans(w)) {
+      if (sp.kind === 'solid') { fillQuad(quad(w, sp.s0, sp.s1, w.t / 2), color); continue; }
+      const o = sp.o, oSel = sel && sel.kind === 'opening' && sel.id === o.id;
+      const d = wdir(w), n = { x: -d.y, y: d.x };
+      if (sp.kind === 'window') {
+        const q = quad(w, sp.s0, sp.s1, w.t / 2);
+        fillQuad(q, c.sheet);
+        ctx.strokeStyle = oSel ? c.accent : c.win; ctx.lineWidth = oSel ? 2.5 : 1.5;
+        ctx.beginPath(); ctx.moveTo(q[0].x, q[0].y); for (let i = 1; i < 4; i++) ctx.lineTo(q[i].x, q[i].y); ctx.closePath(); ctx.stroke();
+        const m0 = toScreen(w.ax + d.x * sp.s0, w.ay + d.y * sp.s0), m1 = toScreen(w.ax + d.x * sp.s1, w.ay + d.y * sp.s1);
+        ctx.beginPath(); ctx.moveTo(m0.x, m0.y); ctx.lineTo(m1.x, m1.y); ctx.stroke();
+      } else if (sp.kind === 'arch') {
+        fillQuad(quad(w, sp.s0, sp.s0 + 0.03, w.t / 2), color); fillQuad(quad(w, sp.s1 - 0.03, sp.s1, w.t / 2), color);
+        ctx.strokeStyle = oSel ? c.accent : c.muted; ctx.lineWidth = oSel ? 2 : 1; ctx.setLineDash([3, 3]);
+        for (const k of [-1, 1]) { const a = toScreen(w.ax + d.x * sp.s0 + n.x * k * w.t / 2, w.ay + d.y * sp.s0 + n.y * k * w.t / 2), b = toScreen(w.ax + d.x * sp.s1 + n.x * k * w.t / 2, w.ay + d.y * sp.s1 + n.y * k * w.t / 2); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+        ctx.setLineDash([]);
+      } else if (sp.kind === 'slide') {
+        fillQuad(quad(w, sp.s0, sp.s0 + 0.04, w.t / 2), color); fillQuad(quad(w, sp.s1 - 0.04, sp.s1, w.t / 2), color);
+        const col = oSel ? c.accent : c.win, wd = sp.s1 - sp.s0;
+        const panel = (a0, a1, off) => { const q = [toScreen(w.ax + d.x * a0 + n.x * (off - 0.02), w.ay + d.y * a0 + n.y * (off - 0.02)), toScreen(w.ax + d.x * a1 + n.x * (off - 0.02), w.ay + d.y * a1 + n.y * (off - 0.02)), toScreen(w.ax + d.x * a1 + n.x * (off + 0.02), w.ay + d.y * a1 + n.y * (off + 0.02)), toScreen(w.ax + d.x * a0 + n.x * (off + 0.02), w.ay + d.y * a0 + n.y * (off + 0.02))]; fillQuad(q, col); };
+        panel(sp.s0 + 0.04, sp.s0 + wd / 2 + 0.05, -0.03); panel(sp.s0 + 0.15, sp.s0 + wd / 2 + 0.15, 0.03);
+      } else {
+        // дверь: косяки + полотно + дуга открывания; flipH — петли у другого косяка, flipS — открывается на другую сторону
+        const col = oSel ? c.accent : c.door;
+        fillQuad(quad(w, sp.s0, sp.s0 + 0.04, w.t / 2), color); fillQuad(quad(w, sp.s1 - 0.04, sp.s1, w.t / 2), color);
+        const k = o.flipS ? -1 : 1, sh = o.flipH ? sp.s1 - 0.04 : sp.s0 + 0.04, along = o.flipH ? -1 : 1;
+        const hx = w.ax + d.x * sh + n.x * k * w.t / 2, hy = w.ay + d.y * sh + n.y * k * w.t / 2;
+        const r = (sp.s1 - sp.s0 - 0.08), hs = toScreen(hx, hy);
+        const a0 = Math.atan2(d.y * along, d.x * along), a1 = Math.atan2(n.y * k, n.x * k);
+        let delta = a1 - a0; while (delta > Math.PI) delta -= 2 * Math.PI; while (delta <= -Math.PI) delta += 2 * Math.PI;
+        ctx.strokeStyle = col; ctx.lineWidth = oSel ? 2.5 : 1.5;
+        ctx.beginPath(); ctx.moveTo(hs.x, hs.y); ctx.lineTo(hs.x + Math.cos(a1) * r * view.scale, hs.y + Math.sin(a1) * r * view.scale); ctx.stroke();
+        ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(hs.x, hs.y, r * view.scale, a0, a1, delta < 0); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // колонны
+  for (const col of S.columns) {
+    const selected = sel && sel.kind === 'column' && sel.id === col.id, a = toScreen(col.x - col.w / 2, col.y - col.d / 2);
+    ctx.fillStyle = selected ? c.accent : c.wall; ctx.fillRect(a.x, a.y, col.w * view.scale, col.d * view.scale);
+  }
+  // площади комнат без подписи
+  ctx.font = `11px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = c.muted;
+  for (const r of ROOMS) if (!r.label) { const q = toScreen(r.cx, r.cy); ctx.fillText(r.area.toFixed(1) + ' м²', q.x, q.y); }
+  // подписи комнат
+  ctx.font = `600 13px ${getComputedStyle(document.body).fontFamily}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const l of S.labels) {
+    const sp = toScreen(l.x, l.y), selected = sel && sel.kind === 'label' && sel.id === l.id;
+    if (selected) { const tw = ctx.measureText(l.text).width + 12; ctx.fillStyle = c.accentSoft; ctx.fillRect(sp.x - tw / 2, sp.y - 11, tw, 22); }
+    ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.strokeStyle = c.sheet; ctx.strokeText(l.text, sp.x, sp.y);
+    const rm = ROOMS.find(r => r.label === l);
+    if (rm) { ctx.save(); ctx.font = `11px ${c.data}`; const t2 = rm.area.toFixed(1) + ' м²'; ctx.strokeText(t2, sp.x, sp.y + 15); ctx.fillStyle = c.muted; ctx.fillText(t2, sp.x, sp.y + 15); ctx.restore(); }
+    ctx.fillStyle = selected ? c.accent : c.ink; ctx.fillText(l.text, sp.x, sp.y);
+  }
+
+  // размеры стен
+  if (view.scale >= 25) {
+    ctx.font = `11px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const w of S.walls) {
+      const L = wlen(w); if (L * view.scale < 40) continue;
+      const d = wdir(w), n = { x: -d.y, y: d.x }, off = w.t / 2 + 12 / view.scale;
+      const m = toScreen((w.ax + w.bx) / 2 - n.x * off, (w.ay + w.by) / 2 - n.y * off);
+      let a = Math.atan2(d.y, d.x); if (a > Math.PI / 2 || a < -Math.PI / 2) a += Math.PI;
+      ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(a);
+      const txt = L.toFixed(2) + ' м', tw = ctx.measureText(txt).width + 6;
+      ctx.fillStyle = c.sheet; ctx.fillRect(-tw / 2, -7, tw, 14);
+      ctx.fillStyle = c.muted; ctx.fillText(txt, 0, 0); ctx.restore();
+    }
+  }
+
+  // концы стен в режиме выбора
+  if (tool === 'select') {
+    ctx.fillStyle = c.sheet; ctx.strokeStyle = c.accent; ctx.lineWidth = 1.5;
+    const seen = new Set();
+    for (const w of S.walls) for (const [x, y] of [[w.ax, w.ay], [w.bx, w.by]]) {
+      const k = x.toFixed(3) + ',' + y.toFixed(3); if (seen.has(k)) continue; seen.add(k);
+      const s = toScreen(x, y); ctx.beginPath(); ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  // предпросмотр стены
+  if (tool === 'wall' && drawing && cursor) {
+    const a = toScreen(drawing.x, drawing.y), b = toScreen(cursor.x, cursor.y);
+    ctx.strokeStyle = c.accent; ctx.lineWidth = Math.max(2, S.newWallT * view.scale); ctx.globalAlpha = 0.5; ctx.lineCap = 'square';
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.globalAlpha = 1; ctx.lineCap = 'butt';
+    const L = Math.hypot(cursor.x - drawing.x, cursor.y - drawing.y);
+    label(c, `${L.toFixed(2)} м · ${angDeg(drawing, cursor)}°`, (a.x + b.x) / 2, (a.y + b.y) / 2 - 16);
+  }
+  if ((tool === 'room' || tool === 'balcony') && roomStart && cursor) {
+    const a = toScreen(roomStart.x, roomStart.y), b = toScreen(cursor.x, cursor.y);
+    ctx.strokeStyle = c.accent; ctx.lineWidth = Math.max(2, S.newWallT * view.scale); ctx.globalAlpha = 0.5;
+    ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.globalAlpha = 1;
+    const w = Math.abs(cursor.x - roomStart.x), h = Math.abs(cursor.y - roomStart.y);
+    label(c, `${w.toFixed(2)} × ${h.toFixed(2)} м · ${(w * h).toFixed(1)} м²`, (a.x + b.x) / 2, (a.y + b.y) / 2);
+  }
+  if (isOpeningTool(tool) && hoverOpening) {
+    const h = hoverOpening;
+    fillQuad(quad(h.w, h.pos - h.width / 2, h.pos + h.width / 2, h.w.t / 2 + 3 / view.scale), h.ok ? (tool === 'window' || tool === 'slide' ? c.win : tool === 'arch' ? c.muted : c.door) : c.danger);
+  }
+  if (tool === 'scale' && scaleLine) {
+    const a = toScreen(scaleLine.a.x, scaleLine.a.y), bw = scaleLine.b || cursor, b = bw ? toScreen(bw.x, bw.y) : a;
+    ctx.strokeStyle = c.danger; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = c.danger; for (const q of [a, b]) { ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, Math.PI * 2); ctx.fill(); }
+  }
+  // курсор привязки
+  if (cursor && (tool === 'wall' || tool === 'room' || tool === 'balcony')) {
+    const s = toScreen(cursor.x, cursor.y);
+    ctx.strokeStyle = c.accent; ctx.lineWidth = 1.5;
+    ctx.beginPath(); if (cursor.snapped) ctx.rect(s.x - 5, s.y - 5, 10, 10); else { ctx.moveTo(s.x - 6, s.y); ctx.lineTo(s.x + 6, s.y); ctx.moveTo(s.x, s.y - 6); ctx.lineTo(s.x, s.y + 6); } ctx.stroke();
+  }
+  // компас: куда смотрит север
+  {
+    const r = 18, cx0 = W - 30, cy0 = 30, th = (S.geo.north || 0) * Math.PI / 180;
+    ctx.fillStyle = c.sheet; ctx.strokeStyle = c.muted; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx0, cy0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(th);
+    ctx.fillStyle = c.danger; ctx.beginPath(); ctx.moveTo(0, -r + 3); ctx.lineTo(5, 2); ctx.lineTo(-5, 2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = c.muted; ctx.beginPath(); ctx.moveTo(0, r - 3); ctx.lineTo(5, 2); ctx.lineTo(-5, 2); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    const lx = cx0 + Math.sin(th) * (r + 9), ly = cy0 - Math.cos(th) * (r + 9);
+    ctx.font = `600 11px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = c.danger; ctx.fillText('С', lx, ly);
+  }
+  // положение зрителя
+  if (mode === 'walk') {
+    const s = toScreen(camera.position.x, camera.position.z);
+    const fx = -Math.sin(look.yaw), fy = -Math.cos(look.yaw);
+    ctx.fillStyle = c.accent; ctx.globalAlpha = 0.18;
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.arc(s.x, s.y, 46, Math.atan2(fy, fx) - 0.6, Math.atan2(fy, fx) + 0.6); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(s.x, s.y, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = c.sheet; ctx.lineWidth = 2; ctx.stroke();
+  } else if (S.start) {
+    const s = toScreen(S.start.x, S.start.y);
+    ctx.strokeStyle = c.accent; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+function label(c, txt, x, y) {
+  ctx.font = `12px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(txt).width + 10;
+  ctx.fillStyle = c.ink; ctx.fillRect(x - tw / 2, y - 10, tw, 20);
+  ctx.fillStyle = c.sheet; ctx.fillText(txt, x, y);
+}
+
+function fit() {
+  if (!S.walls.length && UL) return fitTo({ x0: UL.x, y0: UL.y, x1: UL.x + UL.w * UL.mpp, y1: UL.y + UL.h * UL.mpp });
+  fitTo(planBounds());
+}
+function fitTo(b) {
+  const W = cv.clientWidth, H = cv.clientHeight;
+  const bw = b.x1 - b.x0 + 1.6, bh = b.y1 - b.y0 + 1.6;
+  view.scale = clamp(Math.min(W / bw, H / bh), 10, 400);
+  view.ox = W / 2 - ((b.x0 + b.x1) / 2) * view.scale; view.oy = H / 2 - ((b.y0 + b.y1) / 2) * view.scale;
+  draw2D();
+}
+
+function evPoint(e) { const r = cv.getBoundingClientRect(); return { sx: e.clientX - r.left, sy: e.clientY - r.top }; }
+
+cv.addEventListener('contextmenu', (e) => e.preventDefault());
+cv.addEventListener('pointerdown', (e) => {
+  cv.focus({ preventScroll: true });
+  const { sx, sy } = evPoint(e), p = toWorld(sx, sy);
+  shiftDown = e.shiftKey;
+  if (e.button === 1 || e.button === 2) {
+    if (e.button === 2 && tool === 'wall' && drawing) { drawing = null; draw2D(); return; }
+    drag = { type: 'pan', sx, sy, ox: view.ox, oy: view.oy }; cv.setPointerCapture(e.pointerId); return;
+  }
+  if (tool === 'wall') {
+    const q = snapPoint(p, { from: drawing });
+    if (!drawing) { drawing = { x: q.x, y: q.y, chainStart: { x: q.x, y: q.y } }; }
+    else if (Math.hypot(q.x - drawing.x, q.y - drawing.y) > 0.04) {
+      commit();
+      S.walls.push({ id: S.nextId++, ax: drawing.x, ay: drawing.y, bx: q.x, by: q.y, t: S.newWallT });
+      const closed = Math.hypot(q.x - drawing.chainStart.x, q.y - drawing.chainStart.y) < 1e-3;
+      drawing = closed ? null : { x: q.x, y: q.y, chainStart: drawing.chainStart };
+      changed();
+    }
+    draw2D(); return;
+  }
+  if (tool === 'scale') {
+    if (!UL) { toast('Сначала загрузите подложку'); return; }
+    if (!scaleLine || scaleLine.b) scaleLine = { a: { x: p.x, y: p.y }, b: null };
+    else { scaleLine.b = { x: p.x, y: p.y }; renderInspector(); const el = document.getElementById('s-len'); if (el) { el.focus(); el.select(); } }
+    draw2D(); return;
+  }
+  if (tool === 'ulmove') {
+    if (!UL) { toast('Сначала загрузите подложку'); return; }
+    commit(); drag = { type: 'ul', px: p.x, py: p.y, x: UL.x, y: UL.y }; cv.setPointerCapture(e.pointerId); return;
+  }
+  if (tool === 'room' || tool === 'balcony') { const q = snapPoint(p); roomStart = { x: q.x, y: q.y }; cv.setPointerCapture(e.pointerId); return; }
+  if (tool === 'column') {
+    const q = snapPoint(p); commit();
+    const c = { id: S.nextId++, x: q.x, y: q.y, w: 0.3, d: 0.3 }; S.columns.push(c); sel = { kind: 'column', id: c.id }; changed(); return;
+  }
+  if (tool === 'label') {
+    const hit = hitTest(p);
+    if (hit && hit.kind === 'label') { sel = { kind: 'label', id: hit.o.id }; renderInspector(); draw2D(); }
+    else { commit(); const l = { id: S.nextId++, x: r05(p.x), y: r05(p.y), text: 'Комната' }; S.labels.push(l); sel = { kind: 'label', id: l.id }; changed(); }
+    const el = document.getElementById('f-text'); if (el) { el.focus(); el.select(); }
+    return;
+  }
+  if (isOpeningTool(tool)) {
+    const h = openingCandidate(p, tool);
+    if (h && h.ok) {
+      commit();
+      const o = { id: S.nextId++, wallId: h.w.id, type: tool, pos: h.pos, width: h.width, height: DEF[tool].height, sill: DEF[tool].sill, flipH: false, flipS: false };
+      S.openings.push(o); sel = { kind: 'opening', id: o.id }; changed();
+    } else {
+      const hit = hitTest(p); if (hit && hit.kind === 'opening') { sel = { kind: 'opening', id: hit.o.id }; renderInspector(); draw2D(); }
+      else toast(h ? 'Здесь не хватает места для проёма' : 'Наведите курсор на стену');
+    }
+    return;
+  }
+  // select
+  const hit = hitTest(p);
+  if (hit && hit.kind === 'end') { commit(); drag = { type: 'end', group: hit.group, moved: false }; sel = null; cv.setPointerCapture(e.pointerId); renderInspector(); return; }
+  if (hit && (hit.kind === 'column' || hit.kind === 'label')) { commit(); sel = { kind: hit.kind, id: hit.o.id }; drag = { type: 'move', o: hit.o, dx: hit.o.x - p.x, dy: hit.o.y - p.y, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
+  if (hit && hit.kind === 'opening') { commit(); sel = { kind: 'opening', id: hit.o.id }; drag = { type: 'opening', o: hit.o, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
+  if (hit && hit.kind === 'wall') {
+    sel = { kind: 'wall', id: hit.w.id }; commit();
+    drag = { type: 'wall', t0: performance.now(), group: wallMoveGroup(hit.w), px: p.x, py: p.y, moved: false };
+    { const d0 = drag; setTimeout(() => { if (drag === d0) cv.style.cursor = 'move'; }, WALL_DRAG_DELAY); }
+    cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return;
+  }
+  sel = null; renderInspector();
+  drag = { type: 'pan', sx, sy, ox: view.ox, oy: view.oy }; cv.setPointerCapture(e.pointerId); draw2D();
+});
+cv.addEventListener('pointermove', (e) => {
+  const { sx, sy } = evPoint(e), p = toWorld(sx, sy);
+  shiftDown = e.shiftKey; rawCursor = p;
+  $('#coords').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)} м`;
+  if (drag && drag.type === 'pan') { view.ox = drag.ox + sx - drag.sx; view.oy = drag.oy + sy - drag.sy; draw2D(); return; }
+  if (drag && drag.type === 'wall') {
+    // стена начинает двигаться только после 1 с удержания кнопки; обычный клик её лишь выделяет
+    if (!drag.armed) {
+      if (performance.now() - drag.t0 < WALL_DRAG_DELAY) { drag.px = p.x; drag.py = p.y; return; }
+      drag.armed = true; cv.style.cursor = 'move';
+    }
+    let vx = p.x - drag.px, vy = p.y - drag.py;
+    if (shiftDown && Math.hypot(vx, vy) > 0.02) { const q = lockAngle({ x: 0, y: 0 }, { x: vx, y: vy }); vx = q.x; vy = q.y; }
+    vx = rMove(vx); vy = rMove(vy);
+    if (!drag.moved && Math.hypot(vx, vy) * view.scale < 3) return;
+    applyWallOffset(drag.group, { x: vx, y: vy }, 1); drag.moved = true; changed();
+    $('#coords').textContent = `сдвиг ${vx >= 0 ? '+' : ''}${vx.toFixed(2)} / ${vy >= 0 ? '+' : ''}${vy.toFixed(2)} м`; return;
+  }
+  if (drag && drag.type === 'move') { drag.o.x = rMove(p.x + drag.dx); drag.o.y = rMove(p.y + drag.dy); drag.moved = true; changed(); return; }
+  if (drag && drag.type === 'ul') { UL.x = drag.x + p.x - drag.px; UL.y = drag.y + p.y - drag.py; draw2D(); return; }
+  if (drag && drag.type === 'end') {
+    // с Shift угол считается от второго конца стены
+    const g0 = drag.group[0], other = g0.e === 'a' ? { x: g0.w.bx, y: g0.w.by } : { x: g0.w.ax, y: g0.w.ay };
+    const q = snapPoint(p, { exclude: drag.group, from: shiftDown ? other : null });
+    $('#coords').textContent = `${Math.hypot(q.x - other.x, q.y - other.y).toFixed(2)} м · ${angDeg(other, q)}°`;
+    for (const { w, e: en } of drag.group) { if (en === 'a') { w.ax = q.x; w.ay = q.y; } else { w.bx = q.x; w.by = q.y; } }
+    drag.moved = true; changed(); return;
+  }
+  if (drag && drag.type === 'opening') {
+    const o = drag.o, w = wallById(o.wallId), pr = proj(w, p), others = openingsOf(w).filter(x => x !== o);
+    let lo = o.width / 2, hi = pr.L - o.width / 2;
+    for (const x of others) { if (x.pos < o.pos) lo = Math.max(lo, x.pos + x.width / 2 + o.width / 2); else hi = Math.min(hi, x.pos - x.width / 2 - o.width / 2); }
+    o.pos = clamp(rMove(pr.s), lo, hi); drag.moved = true; changed(); return;
+  }
+  if (tool === 'wall') cursor = snapPoint(p, { from: drawing });
+  else if (tool === 'room' || tool === 'balcony') cursor = snapPoint(p);
+  else cursor = p;
+  hoverOpening = isOpeningTool(tool) ? openingCandidate(p, tool) : null;
+  if (tool === 'select') { const h = hitTest(p); cv.style.cursor = h ? (h.kind === 'end' || h.kind === 'wall' ? 'move' : 'pointer') : 'grab'; }
+  else cv.style.cursor = 'crosshair';
+  draw2D();
+});
+cv.addEventListener('pointerup', (e) => {
+  if ((tool === 'room' || tool === 'balcony') && roomStart && cursor) {
+    const a = roomStart, b = snapPoint(toWorld(evPoint(e).sx, evPoint(e).sy));
+    if (Math.abs(b.x - a.x) > 0.3 && Math.abs(b.y - a.y) > 0.3) {
+      commit();
+      const pts = [[a.x, a.y], [b.x, a.y], [b.x, b.y], [a.x, b.y]];
+      if (tool === 'room') {
+        for (let i = 0; i < 4; i++) { const p0 = pts[i], p1 = pts[(i + 1) % 4]; S.walls.push({ id: S.nextId++, ax: p0[0], ay: p0[1], bx: p1[0], by: p1[1], t: S.newWallT }); }
+      } else addBalcony(pts);
+      changed();
+    }
+    roomStart = null; draw2D();
+  }
+  if (drag && drag.type === 'ul') { saveUnderlay(); dropIfNoop(); }
+  if (drag && (drag.type === 'end' || drag.type === 'opening' || drag.type === 'move' || drag.type === 'wall') && !drag.moved) dropIfNoop();
+  drag = null;
+});
+cv.addEventListener('pointerleave', () => { if (!drag) { cursor = null; hoverOpening = null; draw2D(); } });
+cv.addEventListener('dblclick', (e) => {
+  if (tool === 'wall') { drawing = null; draw2D(); return; }
+  const p = toWorld(evPoint(e).sx, evPoint(e).sy);
+  S.start = { x: p.x, y: p.y }; save();
+  if (mode === 'walk') { camera.position.x = p.x; camera.position.z = p.y; collide(camera.position); }
+  draw2D(); toast(mode === 'walk' ? 'Вы перешли в эту точку' : 'Точка старта прогулки перенесена');
+});
+cv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const { sx, sy } = evPoint(e), before = toWorld(sx, sy);
+  view.scale = clamp(view.scale * Math.exp(-e.deltaY * 0.0015), 10, 400);
+  view.ox = sx - before.x * view.scale; view.oy = sy - before.y * view.scale; draw2D();
+}, { passive: false });
+
+function setTool(t) {
+  tool = t; drawing = null; roomStart = null; hoverOpening = null; if (t !== 'scale') scaleLine = null;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  const hints = {
+    select: 'Клик по стене выделяет её. Стену можно тянуть мышью в любую сторону, с Shift строго под углом, кратным 45°. Конец стены с Shift тоже встаёт под 45°. Соседние стены при этом не двигаются. Стрелки на клавиатуре двигают выделенное на 1 см, с Shift на 10 см. Концы стен тянутся за точки, пустое место двигает план.',
+    wall: 'Кликами ставьте точки стены. С зажатым Shift стена идёт строго под 0°, 45°, 90° и так далее. Двойной клик, Esc или правая кнопка заканчивают цепочку.',
+    room: 'Протяните прямоугольник, чтобы получить комнату из четырёх стен.',
+    door: 'Клик по стене ставит дверь шириной 0,9 м. Размер меняется в полях сверху.',
+    window: 'Клик по стене ставит окно шириной 1,4 м с подоконником 0,9 м. Подоконник 0 даёт окно в пол.',
+    arch: 'Клик по стене ставит проём без двери шириной 0,9 м.',
+    slide: 'Клик по стене ставит раздвижную стеклянную дверь шириной 2,4 м, например выход на веранду.',
+    column: 'Клик ставит колонну 30 × 30 см. Размер меняется в полях сверху, колонну можно перетаскивать в режиме «Выбор».',
+    balcony: 'Протяните прямоугольник от наружной стены дома: получится балкон с парапетом 1 м, террасной доской и без потолка. Высоту парапета и пол можно поменять.',
+    label: 'Клик ставит подпись комнаты. Текст меняется в поле сверху, подпись можно перетаскивать в режиме «Выбор».',
+    scale: 'Кликните по двум концам размера, который знаете (например, по длине стены с подписью), и введите его длину в метрах.',
+    ulmove: 'Тяните подложку мышью, чтобы совместить её с уже нарисованными стенами.',
+  };
+  $('#hint').textContent = hints[t];
+  renderInspector(); draw2D();
+}
+document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+
+/* ===================== Панель свойств ===================== */
+const insp = $('#inspector');
+function numField(id, labelTxt, value, step = 0.05) {
+  return `<label class="field" for="${id}">${labelTxt}<input id="${id}" type="number" step="${step}" min="0" value="${(+value).toFixed(2)}"></label>`;
+}
+function renderInspector() {
+  let html = '';
+  const s = selObj();
+  if (!s) sel = null;
+  if (tool === 'scale') {
+    html += `<span class="pane-title">Масштаб</span>`;
+    if (!UL) html += `<span class="field">Сначала загрузите картинку плана кнопкой «Подложка…» или перетащите файл на чертёж</span>`;
+    else if (!scaleLine || !scaleLine.b) html += `<span class="field">${scaleLine ? 'Теперь кликните по второму концу размера' : 'Кликните по первому концу известного размера'}</span>`;
+    else html += `<label class="field" for="s-len">Реальная длина отрезка, м<input id="s-len" type="number" step="0.01" min="0.1" value="${Math.hypot(scaleLine.b.x - scaleLine.a.x, scaleLine.b.y - scaleLine.a.y).toFixed(2)}"></label><button id="s-apply" class="on">Применить</button>`;
+  } else if (sel && sel.kind === 'wall') {
+    html += `<span class="pane-title">Стена</span><span class="chip">${wlen(s).toFixed(2)} м</span>`;
+    html += numField('f-len', 'Длина', wlen(s)) + numField('f-t', 'Толщина', s.t, 0.01) + numField('f-wh', 'Высота', wallH(s));
+    html += `<button id="f-del" class="warn">Удалить</button>`;
+  } else if (sel && sel.kind === 'opening') {
+    html += `<span class="pane-title">${OP_NAME[s.type]}</span>`;
+    html += numField('f-w', 'Ширина', s.width) + numField('f-h', 'Высота', s.height);
+    if (s.type === 'window') html += numField('f-sill', 'Подоконник', s.sill);
+    if (s.type === 'door') html += `<button id="f-flipH">Петли с другой стороны</button><button id="f-flipS">Открывать в другую сторону</button>`;
+    html += `<button id="f-del" class="warn">Удалить</button>`;
+  } else if (sel && sel.kind === 'column') {
+    html += `<span class="pane-title">Колонна</span>` + numField('f-cw', 'Ширина', s.w) + numField('f-cd', 'Глубина', s.d) + `<button id="f-del" class="warn">Удалить</button>`;
+  } else if (sel && sel.kind === 'label') {
+    const rm = ROOMS.find(r => r.label === s);
+    html += `<span class="pane-title">Комната</span><label class="field" for="f-text">Название<input id="f-text" type="text" style="width:150px;font-family:var(--font-ui)"></label>`;
+    if (rm) {
+      html += `<span class="chip">${rm.area.toFixed(2)} м²</span><label class="field" for="f-floor">Пол<select id="f-floor">${Object.entries(FLOORS).map(([k, v]) => `<option value="${k}"${k === rm.floor ? ' selected' : ''}>${v}</option>`).join('')}</select></label>`;
+      html += `<label class="field" for="f-ceil"><input id="f-ceil" type="checkbox"${rm.ceiling ? ' checked' : ''}>Потолок</label>`;
+    } else html += `<span class="field">Подпись стоит вне замкнутой комнаты</span>`;
+    html += `<button id="f-del" class="warn">Удалить</button>`;
+  } else {
+    html += `<span class="pane-title">Чертёж</span>`;
+    html += numField('g-h', 'Высота потолка', S.wallHeight) + numField('g-t', 'Толщина новых стен', S.newWallT, 0.01);
+    if (UL) html += `<span class="sep"></span><span class="pane-title">Подложка</span><label class="field" for="u-op">Прозрачность<input id="u-op" type="range" min="0.1" max="1" step="0.05" value="${UL.opacity}" style="width:90px"></label><button id="u-vis">${UL.visible ? 'Скрыть' : 'Показать'}</button><button id="u-del" class="warn">Убрать</button>`;
+    if (ROOMS.length) html += `<span class="chip">${ROOMS.length} комнат · ${ROOMS.reduce((a, r) => a + r.area, 0).toFixed(1)} м²</span>`;
+    html += `<span class="chip">${S.walls.length} стен · ${S.openings.filter(o => o.type !== 'window').length} дверей и проёмов · ${S.openings.filter(o => o.type === 'window').length} окон</span>`;
+  }
+  insp.innerHTML = html;
+  const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('change', () => { const v = parseFloat(el.value.replace(',', '.')); if (isFinite(v) && v > 0) { commit(); fn(v); dropIfNoop(); changed(); } else renderInspector(); }); };
+  bind('g-h', v => { S.wallHeight = clamp(v, 2, 6); });
+  bind('g-t', v => { S.newWallT = clamp(v, 0.05, 0.8); });
+  if (sel && sel.kind === 'wall') {
+    bind('f-t', v => { s.t = clamp(v, 0.05, 0.8); });
+    bind('f-wh', v => { const h = clamp(v, 0.3, 6); s.h = Math.abs(h - S.wallHeight) < 1e-6 ? null : h; });
+    bind('f-len', v => { const d = wdir(s), L = clamp(v, 0.2, 100); s.bx = s.ax + d.x * L; s.by = s.ay + d.y * L; });
+  }
+  if (sel && sel.kind === 'opening') {
+    bind('f-w', v => { s.width = v; }); bind('f-h', v => { s.height = v; });
+    const sillEl = document.getElementById('f-sill');
+    if (sillEl) sillEl.addEventListener('change', () => { const v = parseFloat(sillEl.value.replace(',', '.')); if (isFinite(v) && v >= 0) { commit(); s.sill = v; changed(); } });
+    const fh = document.getElementById('f-flipH'); if (fh) fh.addEventListener('click', () => { commit(); s.flipH = !s.flipH; changed(); });
+    const fs = document.getElementById('f-flipS'); if (fs) fs.addEventListener('click', () => { commit(); s.flipS = !s.flipS; changed(); });
+  }
+  if (sel && sel.kind === 'column') { bind('f-cw', v => { s.w = clamp(v, 0.05, 3); }); bind('f-cd', v => { s.d = clamp(v, 0.05, 3); }); }
+  if (sel && sel.kind === 'label') {
+    const tx = document.getElementById('f-text'); tx.value = s.text;
+    tx.addEventListener('input', () => commit(), { once: true });
+    tx.addEventListener('input', () => { s.text = tx.value || ' '; computeRooms(); save(); draw2D(); need3D = true; });
+    const ff = document.getElementById('f-floor'); if (ff) ff.addEventListener('change', () => { commit(); s.floor = ff.value; changed(); });
+    const fc = document.getElementById('f-ceil'); if (fc) fc.addEventListener('change', () => { commit(); s.ceiling = fc.checked; changed(); });
+  }
+  const sApply = document.getElementById('s-apply');
+  if (sApply) { const go = () => applyScale(parseFloat(document.getElementById('s-len').value.replace(',', '.'))); sApply.addEventListener('click', go); document.getElementById('s-len').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); }
+  const uOp = document.getElementById('u-op');
+  if (uOp) {
+    let started = false;
+    uOp.addEventListener('input', () => { if (!started) { commit(); started = true; } UL.opacity = +uOp.value; draw2D(); });
+    uOp.addEventListener('change', () => { started = false; saveUnderlay(); dropIfNoop(); });
+  }
+  const uVis = document.getElementById('u-vis'); if (uVis) uVis.addEventListener('click', () => { commit(); UL.visible = !UL.visible; saveUnderlay(); renderInspector(); draw2D(); });
+  const uDel = document.getElementById('u-del'); if (uDel) uDel.addEventListener('click', () => { commit(); UL = null; ulImg = null; saveUnderlay(); renderInspector(); draw2D(); toast('Подложка убрана. Вернуть: Ctrl+Z'); });
+  const del = document.getElementById('f-del'); if (del) del.addEventListener('click', deleteSelected);
+}
+function deleteSelected() {
+  if (!sel) return; commit();
+  if (sel.kind === 'wall') { S.walls = S.walls.filter(w => w.id !== sel.id); S.openings = S.openings.filter(o => o.wallId !== sel.id); }
+  else if (sel.kind === 'opening') S.openings = S.openings.filter(o => o.id !== sel.id);
+  else if (sel.kind === 'column') S.columns = S.columns.filter(o => o.id !== sel.id);
+  else if (sel.kind === 'label') S.labels = S.labels.filter(o => o.id !== sel.id);
+  sel = null; changed();
+}
+function updateButtons() { const u = $('#b-undo'), r = $('#b-redo'); if (!u) return; u.disabled = !hist.length; r.disabled = !fut.length; }
+
+/* ===================== Кнопки, JSON, клавиатура ===================== */
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2200); }
+$('#b-undo').addEventListener('click', undo);
+$('#b-redo').addEventListener('click', redo);
+$('#b-fit').addEventListener('click', fit);
+$('#b-sample').addEventListener('click', () => { commit(); S = normalize(samplePlan()); sel = null; changed(); fit(); frameOrbit(); toast('Загружен пример: двухкомнатная квартира 9 × 7 м'); });
+let clearArmed = 0;
+$('#b-clear').addEventListener('click', (e) => {
+  const b = e.currentTarget;
+  if (!clearArmed) { b.textContent = 'Точно очистить?'; b.classList.add('warn'); clearArmed = setTimeout(() => { clearArmed = 0; b.textContent = 'Очистить'; b.classList.remove('warn'); }, 3000); return; }
+  clearTimeout(clearArmed); clearArmed = 0; b.textContent = 'Очистить'; b.classList.remove('warn');
+  commit(); S.walls = []; S.openings = []; sel = null; changed(); setTool('room'); toast('План очищен. Отменить: Ctrl+Z');
+});
+$('#b-underlay').addEventListener('click', () => $('#ul-file').click());
+$('#ul-file').addEventListener('change', (e) => { loadUnderlayFile(e.target.files[0]); e.target.value = ''; });
+cv.addEventListener('dragover', (e) => { e.preventDefault(); });
+cv.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadUnderlayFile(f); });
+const modal = $('#modal');
+$('#b-json').addEventListener('click', () => { $('#json-text').value = JSON.stringify({ format: 'plan3d', version: 1, ...S }, null, 1); modal.hidden = false; });
+$('#j-close').addEventListener('click', () => { modal.hidden = true; });
+$('#j-copy').addEventListener('click', () => {
+  const ta = $('#json-text');
+  navigator.clipboard.writeText(ta.value).then(() => toast('JSON скопирован'), () => { ta.focus(); ta.select(); toast('Выделено. Нажмите Ctrl+C'); });
+});
+$('#j-file-btn').addEventListener('click', () => $('#j-file').click());
+$('#j-file').addEventListener('change', (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $('#json-text').value = r.result; }; r.readAsText(f); });
+$('#j-load').addEventListener('click', () => {
+  try {
+    const s = JSON.parse($('#json-text').value);
+    if (!validState(s)) throw new Error('bad');
+    commit(); S = normalize({ walls: s.walls, openings: s.openings, columns: s.columns, labels: s.labels, geo: s.geo, wallHeight: s.wallHeight, newWallT: s.newWallT, nextId: s.nextId, start: s.start });
+    sel = null; changed(); fit(); frameOrbit(); modal.hidden = true; toast('План загружен');
+  } catch (err) { toast('Не получилось прочитать JSON: нужны поля walls и openings'); }
+});
+
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea') return;
+  if (e.key === 'Shift') shiftDown = true;
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
+  if (mode === 'walk' && MOVE_KEYS.has(e.code)) { keys.add(e.code); e.preventDefault(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') { if (!modal.hidden) modal.hidden = true; geoModal.hidden = true; drawing = null; roomStart = null; draw2D(); return; }
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (ARROWS[e.code] && sel && mode !== 'walk') { e.preventDefault(); const st = e.shiftKey ? 0.1 : 0.01; nudgeSelected(ARROWS[e.code][0] * st, ARROWS[e.code][1] * st); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') { if (sel) { e.preventDefault(); deleteSelected(); } return; }
+  const map = { KeyV: 'select', KeyW: 'wall', KeyR: 'room', KeyD: 'door', KeyO: 'window', KeyM: 'scale', KeyP: 'arch', KeyS: 'slide', KeyC: 'column', KeyT: 'label', KeyB: 'balcony' };
+  if (map[e.code]) setTool(map[e.code]);
+});
+window.addEventListener('keyup', (e) => { keys.delete(e.code); if (e.key === 'Shift') shiftDown = false; });
+window.addEventListener('blur', () => keys.clear());
+
+/* ===================== 3D ===================== */
+const c3d = $('#view'), stage3d = $('#stage3d');
+const renderer = new THREE.WebGLRenderer({ canvas: c3d, antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 500);
+camera.rotation.order = 'YXZ';
+const controls = new OrbitControls(camera, c3d);
+controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 1; controls.maxDistance = 120;
+
+const hemi = new THREE.HemisphereLight(0xf4f7ff, 0x8a7d6c, 1.4); scene.add(hemi);
+const amb = new THREE.AmbientLight(0xffffff, 0.35); scene.add(amb);
+const sun = new THREE.DirectionalLight(0xfff2de, 2.2);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+const interiorLight = new THREE.PointLight(0xfff0dc, 0, 12, 1.6); scene.add(interiorLight);
+
+function plankTexture(hue = 32, sat = 38, base = 62, rows = 6) {
+  const cvs = document.createElement('canvas'); cvs.width = cvs.height = 512; const g = cvs.getContext('2d');
+  const h = 512 / rows;
+  for (let r = 0; r < rows; r++) {
+    let x = -((r * 173) % 300);
+    while (x < 512) {
+      const len = 220 + ((r * 97 + x * 13) % 160), l = 62 + ((r * 31 + Math.abs(x) * 7) % 9);
+      g.fillStyle = `hsl(${hue}, ${sat}%, ${l - 62 + base}%)`; g.fillRect(x, r * h, len, h);
+      g.strokeStyle = 'rgba(70,45,20,0.10)'; g.lineWidth = 1;
+      for (let k = 0; k < 6; k++) { const yy = r * h + 6 + k * (h - 12) / 5; g.beginPath(); g.moveTo(x, yy); g.bezierCurveTo(x + len * 0.3, yy + 3, x + len * 0.6, yy - 3, x + len, yy); g.stroke(); }
+      g.strokeStyle = 'rgba(60,38,18,0.45)'; g.strokeRect(x + 0.5, r * h + 0.5, len, h);
+      x += len;
+    }
+  }
+  const t = new THREE.CanvasTexture(cvs); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+function tileTexture(base, joint, n = 2) {
+  const cvs = document.createElement('canvas'); cvs.width = cvs.height = 256; const g = cvs.getContext('2d');
+  const step = 256 / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = `hsl(${base[0]}, ${base[1]}%, ${base[2] + ((i * 7 + j * 3) % 4) - 2}%)`; g.fillRect(i * step, j * step, step, step); }
+  g.strokeStyle = joint; g.lineWidth = 3; for (let i = 0; i <= n; i++) { g.beginPath(); g.moveTo(i * step, 0); g.lineTo(i * step, 256); g.moveTo(0, i * step); g.lineTo(256, i * step); g.stroke(); }
+  const t = new THREE.CanvasTexture(cvs); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+const floorTex = plankTexture();
+// size — сколько метров занимает одна текстура
+const FLOOR_MAT = {
+  parquet: { mat: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.7 }), size: 2.4 },
+  tile: { mat: new THREE.MeshStandardMaterial({ map: tileTexture([200, 10, 88], 'rgba(120,130,140,0.6)'), roughness: 0.35 }), size: 1.2 },
+  deck: { mat: new THREE.MeshStandardMaterial({ map: plankTexture(25, 30, 45, 10), roughness: 0.8 }), size: 1.6 },
+  stone: { mat: new THREE.MeshStandardMaterial({ map: tileTexture([210, 6, 58], 'rgba(40,45,50,0.5)'), roughness: 0.5 }), size: 1.6 },
+};
+function rectsGeometry(rects, y, uvSize, down, grow) {
+  const pos = [], uv = [], idx = [];
+  for (const r of rects) {
+    const x0 = r.x0 - grow, x1 = r.x1 + grow, z0 = r.y0 - grow, z1 = r.y1 + grow, k = pos.length / 3;
+    pos.push(x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1);
+    uv.push(x0 / uvSize, -z0 / uvSize, x1 / uvSize, -z0 / uvSize, x1 / uvSize, -z1 / uvSize, x0 / uvSize, -z1 / uvSize);
+    if (down) idx.push(k, k + 1, k + 2, k, k + 2, k + 3); else idx.push(k, k + 2, k + 1, k, k + 3, k + 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx); geo.computeVertexNormals(); return geo;
+}
+const M = {
+  wall: new THREE.MeshStandardMaterial({ color: 0xece8e1, roughness: 0.92 }),
+  floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.7 }),
+  ceil: new THREE.MeshStandardMaterial({ color: 0xf7f6f3, roughness: 1, side: THREE.DoubleSide }),
+  ground: new THREE.MeshStandardMaterial({ color: 0xa9b3a0, roughness: 1 }),
+  leaf: new THREE.MeshStandardMaterial({ color: 0x9a6a3c, roughness: 0.6 }),
+  frame: new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.5 }),
+  sill: new THREE.MeshStandardMaterial({ color: 0xe9e9e6, roughness: 0.4 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0xbfe0f5, transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0, depthWrite: false, side: THREE.DoubleSide }),
+  handle: new THREE.MeshStandardMaterial({ color: 0xb8b8b8, metalness: 0.8, roughness: 0.3 }),
+  building: new THREE.MeshStandardMaterial({ color: 0xc9c4bb, roughness: 0.95 }),
+};
+let group = null, ceilings = [], colliders = [];
+let ceilMode = 'auto'; // auto | on | off
+
+function box(cx, cz, y0, y1, len, depth, ang, mat, shadows = true) {
+  if (len < 0.002 || y1 - y0 < 0.002 || depth < 0.002) return null;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(len, y1 - y0, depth), mat);
+  m.position.set(cx, (y0 + y1) / 2, cz); m.rotation.y = -ang;
+  m.castShadow = shadows; m.receiveShadow = true; group.add(m); return m;
+}
+
+function build3D() {
+  if (group) { scene.remove(group); group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  group = new THREE.Group(); colliders = [];
+  const H = S.wallHeight;
+  for (const w of S.walls) {
+    const L = wlen(w); if (L < 0.01) continue;
+    const WH = wallH(w);
+    const d = wdir(w), n = { x: -d.y, y: d.x }, ang = Math.atan2(d.y, d.x);
+    const at = (s, off = 0) => ({ x: w.ax + d.x * s + n.x * off, z: w.ay + d.y * s + n.y * off });
+    const piece = (s0, s1, y0, y1, depth = w.t, off = 0, mat = M.wall, sh = true) => { const c = at((s0 + s1) / 2, off); return box(c.x, c.z, y0, y1, s1 - s0, depth, ang, mat, sh); };
+    for (const sp of wallSpans(w)) {
+      if (sp.kind === 'solid') { piece(sp.s0, sp.s1, 0, WH); colliders.push({ a: at(sp.s0), b: at(sp.s1), h: w.t / 2 }); continue; }
+      const o = sp.o, wd = sp.s1 - sp.s0, fr = 0.05, fd = w.t + 0.02;
+      if (PASSABLE.has(sp.kind)) {
+        const dh = Math.min(o.height, WH - 0.02);
+        piece(sp.s0, sp.s1, dh, WH);
+        piece(sp.s0, sp.s0 + fr, 0, dh, fd, 0, M.frame); piece(sp.s1 - fr, sp.s1, 0, dh, fd, 0, M.frame); piece(sp.s0, sp.s1, dh - fr, dh, fd, 0, M.frame);
+        colliders.push({ a: at(sp.s0), b: at(sp.s0 + fr), h: w.t / 2 }, { a: at(sp.s1 - fr), b: at(sp.s1), h: w.t / 2 });
+        if (sp.kind === 'door') {
+          // полотно, открытое на 80°; flipH — петли у второго косяка, flipS — открывается на другую сторону стены
+          const k = o.flipS ? -1 : 1, along = o.flipH ? -1 : 1, phi = 1.4;
+          const lw = wd - 2 * fr - 0.01, hinge = at(o.flipH ? sp.s1 - fr : sp.s0 + fr, k * w.t / 2);
+          const ld = { x: d.x * along * Math.cos(phi) + n.x * k * Math.sin(phi), y: d.y * along * Math.cos(phi) + n.y * k * Math.sin(phi) };
+          const la = Math.atan2(ld.y, ld.x);
+          box(hinge.x + ld.x * lw / 2 + n.x * k * 0.02, hinge.z + ld.y * lw / 2 + n.y * k * 0.02, 0.01, dh - fr - 0.005, lw, 0.04, la, M.leaf);
+          const hp = { x: hinge.x + ld.x * (lw - 0.07), z: hinge.z + ld.y * (lw - 0.07) };
+          box(hp.x, hp.z, 0.98, 1.0, 0.12, 0.1, la + Math.PI / 2, M.handle, false);
+        } else if (sp.kind === 'slide') {
+          // две стеклянные створки на разных направляющих, вторая сдвинута — проход открыт наполовину
+          piece(sp.s0, sp.s1, 0, 0.02, w.t, 0, M.frame, false);
+          const pw = wd / 2 + 0.05, top = dh - fr;
+          const sash = (a0, off) => {
+            const a1 = a0 + pw;
+            piece(a0, a1, 0.02, 0.08, 0.04, off, M.frame); piece(a0, a1, top - 0.06, top, 0.04, off, M.frame);
+            piece(a0, a0 + 0.05, 0.02, top, 0.045, off, M.frame); piece(a1 - 0.05, a1, 0.02, top, 0.045, off, M.frame);
+            const g = piece(a0 + 0.05, a1 - 0.05, 0.08, top - 0.06, 0.01, off, M.glass, false); if (g) g.receiveShadow = false;
+          };
+          sash(sp.s0 + fr, -0.03); sash(sp.s0 + fr + 0.12, 0.03);
+        }
+      } else {
+        const sill = Math.min(o.sill, WH - 0.3), top = Math.min(sill + o.height, WH - 0.02);
+        piece(sp.s0, sp.s1, 0, sill); piece(sp.s0, sp.s1, top, WH);
+        if (sill > 0.05) piece(sp.s0, sp.s1, sill, sill + 0.04, w.t + 0.12, 0.04, M.sill);
+        piece(sp.s0, sp.s0 + fr, sill, top, 0.08, 0, M.frame); piece(sp.s1 - fr, sp.s1, sill, top, 0.08, 0, M.frame);
+        piece(sp.s0, sp.s1, top - fr, top, 0.08, 0, M.frame); piece(sp.s0, sp.s1, sill + 0.04, sill + 0.04 + fr, 0.08, 0, M.frame);
+        if (wd > 1.1) piece(sp.s0 + wd / 2 - 0.025, sp.s0 + wd / 2 + 0.025, sill, top, 0.07, 0, M.frame);
+        const g = piece(sp.s0 + fr, sp.s1 - fr, sill + 0.04 + fr, top - fr, 0.01, 0, M.glass, false); if (g) g.receiveShadow = false;
+        colliders.push({ a: at(sp.s0), b: at(sp.s1), h: w.t / 2 });
+      }
+    }
+  }
+  for (const c of S.columns) {
+    box(c.x, c.y, 0, H, c.w, c.d, 0, M.wall);
+    const long = c.w >= c.d, r = Math.min(c.w, c.d) / 2, half = Math.max(c.w, c.d) / 2 - r;
+    colliders.push(long ? { a: { x: c.x - half, z: c.y }, b: { x: c.x + half, z: c.y }, h: r } : { a: { x: c.x, z: c.y - half }, b: { x: c.x, z: c.y + half }, h: r });
+  }
+  const b = planBounds(), pad = 0.3, bw = b.x1 - b.x0 + pad * 2, bh = b.y1 - b.y0 + pad * 2, cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), M.ground);
+  // этаж: земля опускается, под квартирой — корпус дома
+  const gy = -Math.max(0, (S.geo.floor || 1) - 1) * (S.geo.floorH || 3) - 0.02;
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); ground.receiveShadow = true; group.add(ground);
+  if (gy < -0.5) box(cx, cz, gy, -0.01, b.x1 - b.x0 + 0.4, b.y1 - b.y0 + 0.4, 0, M.building);
+  ceilings = [];
+  if (ROOMS.length) {
+    // пол и потолок у каждой комнаты свои; прямоугольники чуть заходят под стены, чтобы не было щелей
+    for (const r of ROOMS) {
+      const fm = FLOOR_MAT[r.floor] || FLOOR_MAT.parquet;
+      const f = new THREE.Mesh(rectsGeometry(r.rects, 0.002, fm.size, false, CELL * 1.5), fm.mat); f.receiveShadow = true; group.add(f);
+      if (r.ceiling) { const cm = new THREE.Mesh(rectsGeometry(r.rects, H, 1, true, CELL * 1.5), M.ceil); cm.receiveShadow = true; group.add(cm); ceilings.push(cm); }
+    }
+    // пороги под проходными проёмами
+    for (const o of S.openings) if (PASSABLE.has(o.type)) {
+      const w = wallById(o.wallId), d = wdir(w), c = { x: w.ax + d.x * o.pos, z: w.ay + d.y * o.pos };
+      box(c.x, c.z, 0, 0.004, o.width, w.t + 0.04, Math.atan2(d.y, d.x), FLOOR_MAT.stone.mat, false);
+    }
+  } else {
+    // комнаты не замкнуты — общий пол и потолок по габаритам
+    const fm = FLOOR_MAT.parquet, rect = [{ x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad }];
+    const f = new THREE.Mesh(rectsGeometry(rect, 0.002, fm.size, false, 0), fm.mat); f.receiveShadow = true; group.add(f);
+    const cm = new THREE.Mesh(rectsGeometry(rect, H, 1, true, 0), M.ceil); group.add(cm); ceilings.push(cm);
+  }
+  scene.add(group);
+  const size = Math.max(bw, bh, 4);
+  sunFrame = { cx, cz, size }; updateSun();
+  const sc = sun.shadow.camera; sc.left = sc.bottom = -size; sc.right = sc.top = size; sc.near = 0.5; sc.far = size * 4; sc.updateProjectionMatrix();
+  interiorLight.position.set(cx, H - 0.3, cz);
+  applyCeiling();
+}
+function applyCeiling() {
+  const on = ceilMode === 'on' || (ceilMode === 'auto' && mode === 'walk');
+  for (const c of ceilings) c.visible = on; interiorLight.intensity = on ? 6 : 0;
+  $('#b-ceil').textContent = 'Потолок: ' + ({ auto: 'авто', on: 'есть', off: 'нет' })[ceilMode];
+}
+$('#b-ceil').addEventListener('click', () => { ceilMode = ceilMode === 'auto' ? 'on' : ceilMode === 'on' ? 'off' : 'auto'; applyCeiling(); });
+
+function frameOrbit() {
+  const b = planBounds(), cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2, size = Math.max(b.x1 - b.x0, b.y1 - b.y0, 4);
+  controls.target.set(cx, 0.8, cz);
+  camera.position.set(cx + size * 0.55, size * 1.05, cz + size * 1.0);
+  controls.update();
+}
+
+/* ---------- Прогулка от первого лица ---------- */
+let mode = 'orbit';
+const EYE = 1.6, RADIUS = 0.25;
+const look = { yaw: 0, pitch: 0 };
+const keys = new Set();
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE']);
+let orbitSaved = null, lookDrag = null;
+
+function collide(p) {
+  for (let it = 0; it < 4; it++) for (const c of colliders) {
+    const ax = c.a.x, az = c.a.z, vx = c.b.x - ax, vz = c.b.z - az, l2 = vx * vx + vz * vz || 1e-9;
+    const t = clamp(((p.x - ax) * vx + (p.z - az) * vz) / l2, 0, 1);
+    const qx = ax + vx * t, qz = az + vz * t; let dx = p.x - qx, dz = p.z - qz; let dist = Math.hypot(dx, dz);
+    const m = RADIUS + c.h;
+    if (dist < m) { if (dist < 1e-6) { dx = -vz; dz = vx; dist = Math.hypot(dx, dz); } p.x = qx + dx / dist * m; p.z = qz + dz / dist * m; }
+  }
+}
+function setMode(m) {
+  if (m === mode) return;
+  mode = m;
+  $('#m-orbit').classList.toggle('on', m === 'orbit'); $('#m-walk').classList.toggle('on', m === 'walk');
+  if (m === 'walk') {
+    orbitSaved = { pos: camera.position.clone(), target: controls.target.clone() };
+    controls.enabled = false;
+    if (need3D) { build3D(); need3D = false; }
+    const st = S.start || (() => { const b = planBounds(); return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; })();
+    camera.position.set(st.x, EYE, st.y); collide(camera.position);
+    look.yaw = 0; look.pitch = 0; applyLook();
+    camera.fov = 70; camera.updateProjectionMatrix();
+    $('#crosshair').hidden = false; c3d.focus({ preventScroll: true });
+  } else {
+    if (document.pointerLockElement) document.exitPointerLock();
+    controls.enabled = true; camera.fov = 55; camera.updateProjectionMatrix();
+    if (orbitSaved) { camera.position.copy(orbitSaved.pos); controls.target.copy(orbitSaved.target); } else frameOrbit();
+    controls.update(); keys.clear(); $('#crosshair').hidden = true;
+  }
+  applyCeiling(); updateHelp(); draw2D();
+}
+function applyLook() { camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ'); }
+function updateHelp() {
+  const locked = document.pointerLockElement === c3d;
+  $('#help3d').textContent = mode === 'orbit'
+    ? 'Левая кнопка вращает, правая двигает, колесо приближает'
+    : locked ? 'WASD или стрелки — идти, мышь — смотреть, Shift — быстрее, Esc — отпустить мышь'
+             : 'Кликните по сцене, чтобы управлять мышью, или тяните мышью. WASD — идти. Двойной клик по чертежу переносит вас туда';
+}
+$('#m-orbit').addEventListener('click', () => setMode('orbit'));
+$('#m-walk').addEventListener('click', () => setMode('walk'));
+c3d.addEventListener('pointerdown', (e) => {
+  if (mode !== 'walk') return;
+  c3d.focus({ preventScroll: true });
+  if (e.pointerType === 'mouse' && document.pointerLockElement !== c3d) {
+    try { const r = c3d.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {}
+  }
+  lookDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+  try { c3d.setPointerCapture(e.pointerId); } catch (err) {}
+});
+c3d.addEventListener('pointermove', (e) => {
+  if (mode !== 'walk') return;
+  const locked = document.pointerLockElement === c3d;
+  if (!locked && !lookDrag) return;
+  const k = locked ? 0.0022 : 0.005;
+  look.yaw -= e.movementX * k; look.pitch = clamp(look.pitch - e.movementY * k, -1.45, 1.45); applyLook();
+});
+const endDrag = (e) => {
+  // короткое касание на телефоне — шаг вперёд
+  if (lookDrag && e.pointerType === 'touch' && performance.now() - lookDrag.t < 220 && Math.hypot(e.clientX - lookDrag.x, e.clientY - lookDrag.y) < 8) stepTouch = 0.6;
+  lookDrag = null;
+};
+c3d.addEventListener('pointerup', endDrag); c3d.addEventListener('pointercancel', endDrag);
+document.addEventListener('pointerlockchange', updateHelp);
+let stepTouch = 0;
+
+/* ---------- Цикл отрисовки ---------- */
+function resize3D() {
+  const w = stage3d.clientWidth, h = stage3d.clientHeight; if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+function syncTheme() { updateSun(); draw2D(); }
+
+/* ---------- Солнце по координатам и времени (формулы как в SunCalc) ---------- */
+let sunFrame = { cx: 0, cz: 0, size: 10 };
+function sunPosition(ms, lat, lon) {
+  const rad = Math.PI / 180, d = ms / 86400000 - 0.5 + 2440588 - 2451545, e = rad * 23.4397;
+  const M = rad * (357.5291 + 0.98560028 * d), C = rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M));
+  const L = M + C + rad * 102.9372 + Math.PI;
+  const dec = Math.asin(Math.sin(e) * Math.sin(L)), ra = Math.atan2(Math.sin(L) * Math.cos(e), Math.cos(L));
+  const phi = rad * lat, H = rad * (280.16 + 360.9856235 * d) + rad * lon - ra;
+  const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi));
+  const alt = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H));
+  return { azimuth: az + Math.PI, altitude: alt }; // азимут от севера по часовой
+}
+function geoMillis(g) {
+  const [y, m, dd] = (g.date || '2026-06-21').split('-').map(Number);
+  return Date.UTC(y, (m || 1) - 1, dd || 1) + (g.hour - g.tz) * 3600000;
+}
+function updateSun() {
+  const g = S.geo, { cx, cz, size } = sunFrame, sky = tokens().sky || '#d9e2ea';
+  let dir = { x: -0.5, y: 2.4, z: -0.7 }, k = 1;
+  if (g.on) {
+    const sp = sunPosition(geoMillis(g), g.lat, g.lon), th = g.north * Math.PI / 180;
+    const N = { x: Math.sin(th), z: -Math.cos(th) }, E = { x: Math.cos(th), z: Math.sin(th) };
+    const hx = N.x * Math.cos(sp.azimuth) + E.x * Math.sin(sp.azimuth), hz = N.z * Math.cos(sp.azimuth) + E.z * Math.sin(sp.azimuth);
+    dir = { x: hx * Math.cos(sp.altitude), y: Math.sin(sp.altitude), z: hz * Math.cos(sp.altitude) };
+    k = clamp(Math.sin(sp.altitude) * 3 + 0.1, 0, 1);
+    const out = document.getElementById('g-sun');
+    if (out) out.textContent = sp.altitude > 0 ? `Солнце: высота ${(sp.altitude * 180 / Math.PI).toFixed(0)}°, азимут ${(sp.azimuth * 180 / Math.PI).toFixed(0)}°` : 'Солнце за горизонтом';
+  }
+  const L = Math.hypot(dir.x, dir.y, dir.z) || 1, dist = size * 2.6;
+  sun.position.set(cx + dir.x / L * dist, Math.max(0.5, dir.y / L * dist), cz + dir.z / L * dist); sun.target.position.set(cx, 0, cz);
+  sun.intensity = 2.2 * k; sun.color.setHSL(0.1, 0.5 + 0.4 * (1 - k), 0.85 + 0.1 * k);
+  hemi.intensity = 0.35 + 1.05 * k; amb.intensity = 0.15 + 0.2 * k;
+  scene.background = new THREE.Color(sky).lerp(new THREE.Color(0x0e1526), 1 - k);
+}
+
+/* ---------- Окно «Место и солнце» ---------- */
+const geoModal = $('#geo-modal');
+const fmtHour = (h) => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+function fillGeo() {
+  const g = S.geo;
+  $('#g-lat').value = g.lat; $('#g-lon').value = g.lon; $('#g-tz').value = g.tz; $('#g-north').value = g.north;
+  $('#g-floor').value = g.floor; $('#g-fh').value = g.floorH; $('#g-date').value = g.date; $('#g-hour').value = g.hour; $('#g-on').checked = g.on;
+  $('#g-hour-out').textContent = fmtHour(g.hour); updateSun();
+}
+$('#b-geo').addEventListener('click', () => { fillGeo(); geoModal.hidden = false; });
+$('#g-close').addEventListener('click', () => { geoModal.hidden = true; });
+let geoCommitted = false;
+geoModal.addEventListener('input', (e) => {
+  const id = e.target.id, g = S.geo, v = parseFloat(String(e.target.value).replace(',', '.'));
+  if (!geoCommitted) { commit(); geoCommitted = true; }
+  if (id === 'g-lat' && isFinite(v)) g.lat = clamp(v, -89.9, 89.9);
+  if (id === 'g-lon' && isFinite(v)) g.lon = clamp(v, -180, 180);
+  if (id === 'g-tz' && isFinite(v)) g.tz = clamp(v, -12, 14);
+  if (id === 'g-north' && isFinite(v)) g.north = ((v % 360) + 360) % 360;
+  if (id === 'g-floor' && isFinite(v)) { g.floor = Math.max(1, Math.round(v)); need3D = true; }
+  if (id === 'g-fh' && isFinite(v)) { g.floorH = clamp(v, 2.4, 6); need3D = true; }
+  if (id === 'g-date' && e.target.value) g.date = e.target.value;
+  if (id === 'g-hour' && isFinite(v)) { g.hour = v; $('#g-hour-out').textContent = fmtHour(v); }
+  if (id === 'g-on') g.on = e.target.checked;
+  save(); updateSun(); draw2D();
+});
+geoModal.addEventListener('change', () => { geoCommitted = false; });
+new ResizeObserver(() => { resize3D(); draw2D(); }).observe(stage3d);
+new ResizeObserver(() => draw2D()).observe(cv);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme);
+new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+const clock = new THREE.Clock(); let mapTick = 0;
+function tick() {
+  const dt = Math.min(0.05, clock.getDelta());
+  if (need3D) { build3D(); need3D = false; }
+  if (mode === 'walk') {
+    const run = keys.has('ShiftLeft') || keys.has('ShiftRight'), sp = (run ? 3.2 : 1.5) * dt;
+    let f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    let r = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    if (keys.has('ArrowLeft')) look.yaw += 1.8 * dt; if (keys.has('ArrowRight')) look.yaw -= 1.8 * dt;
+    if (keys.has('KeyQ')) look.yaw += 1.8 * dt; if (keys.has('KeyE')) look.yaw -= 1.8 * dt;
+    if (stepTouch > 0) { const s = Math.min(stepTouch, 2.2 * dt); f = 1; stepTouch -= s; }
+    applyLook();
+    if (f || r) {
+      const len = Math.hypot(f, r), fx = -Math.sin(look.yaw), fz = -Math.cos(look.yaw), rx = Math.cos(look.yaw), rz = -Math.sin(look.yaw);
+      const p = camera.position, steps = 3;
+      for (let i = 0; i < steps; i++) { p.x += (fx * f + rx * r) / len * sp / steps; p.z += (fz * f + rz * r) / len * sp / steps; collide(p); }
+      p.y = EYE;
+    }
+    if (++mapTick % 3 === 0) draw2D();
+  } else controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+/* ---------- Старт ---------- */
+computeRooms();
+setTool('select');
+updateButtons(); updateHelp();
+requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); });
+window.__plan3d = { get rooms() { return ROOMS.map(r => [r.label ? r.label.text : "?", +r.area.toFixed(2)]); }, get state() { return S; }, get underlay() { return UL; }, view, setMode, setTool };
+</script>
+</html>
