@@ -154,6 +154,13 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <canvas id="view" tabindex="0" aria-label="3D-вид квартиры"></canvas>
       <div class="crosshair" id="crosshair" hidden></div>
       <div class="overlay-help"><span id="help3d"></span></div>
+      <div id="nb-panel" hidden style="position:absolute;left:8px;top:8px;background:var(--sheet,#fff);color:var(--ink,#111);border:1px solid var(--line,#ccc);border-radius:6px;padding:8px 10px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 16px)">
+        <b id="nb-title">Дом</b><span id="nb-src" style="opacity:.7"></span>
+        <label class="field" for="nb-lv">Этажей<input id="nb-lv" type="number" min="1" max="80" step="1" style="width:56px"></label>
+        <label class="field" for="nb-h">Высота, м<input id="nb-h" type="number" min="1" max="300" step="0.5" style="width:64px"></label>
+        <button id="nb-reset">Как в OSM</button><button id="nb-close">×</button>
+      </div>
+      <div id="osm-credit" hidden style="position:absolute;right:8px;bottom:8px;font-size:10px;color:#fff;background:rgba(0,0,0,.45);padding:3px 6px;border-radius:4px">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:#fff">участники OpenStreetMap</a></div>
       <div id="credits" hidden style="position:absolute;right:8px;top:8px;max-width:60%;font-size:10px;color:#fff;background:rgba(0,0,0,.45);padding:3px 6px;border-radius:4px;pointer-events:none"></div>
     </div>
   </section>
@@ -207,6 +214,12 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <button id="g-reground">Посадить на землю заново</button>
       <span class="chip" id="g-ground-out"></span>
     </div>
+    <h2 style="font-size:14px">Соседние дома: OpenStreetMap</h2>
+    <p>Контуры домов в радиусе 300 м с высотой или этажностью, если она указана в OSM, иначе 2 этажа по умолчанию. Дома отбрасывают тени по дате и времени выше. Клик по дому в 3D позволяет поправить его высоту. Работает без ключа, на сайте и в локальной копии.</p>
+    <div class="row">
+      <label class="field" for="g-osm"><input id="g-osm" type="checkbox">Показать соседние дома</label>
+      <span class="chip" id="g-osm-status"></span>
+    </div>
     <div class="row"><label class="field" for="g-on"><input id="g-on" type="checkbox">Солнце по месту и времени</label><span style="flex:1"></span><button id="g-close" class="on">Готово</button></div>
   </div>
 </div>
@@ -256,7 +269,7 @@ function loadState() {
 function validState(s) { return s && Array.isArray(s.walls) && Array.isArray(s.openings); }
 function normalize(s) {
   s.wallHeight = +s.wallHeight || 2.7; s.newWallT = +s.newWallT || 0.15;
-  s.geo = Object.assign({ on: true, lat: 55.7539, lon: 37.6208, tz: 3, north: 0, floor: 1, floorH: 3.0, dz: 0, date: new Date().toISOString().slice(0, 10), hour: 13 }, s.geo || {});
+  s.geo = Object.assign({ on: true, lat: 55.7539, lon: 37.6208, tz: 3, north: 0, floor: 1, floorH: 3.0, dz: 0, osm: false, nb: {}, date: new Date().toISOString().slice(0, 10), hour: 13 }, s.geo || {});
   s.columns = Array.isArray(s.columns) ? s.columns : []; s.labels = Array.isArray(s.labels) ? s.labels : [];
   s.nextId = Math.max(+s.nextId || 1, ...[...s.walls, ...s.openings, ...s.columns, ...s.labels].map(o => o.id + 1));
   return s;
@@ -1292,8 +1305,8 @@ function build3D() {
   }
   scene.add(group);
   const size = Math.max(bw, bh, 4);
-  sunFrame = { cx, cz, size }; updateSun();
-  const sc = sun.shadow.camera; sc.left = sc.bottom = -size; sc.right = sc.top = size; sc.near = 0.5; sc.far = size * 4; sc.updateProjectionMatrix();
+  sunFrame = { cx, cz, size, base: size }; if (S.geo.osm) sunFrame.size = Math.max(size, 45); updateSun();
+  if (nbGroup) placeOSM();
   interiorLight.position.set(cx, H - 0.3, cz);
   applyCeiling();
 }
@@ -1420,6 +1433,7 @@ function updateSun() {
     if (out) out.textContent = sp.altitude > 0 ? `Солнце: высота ${(sp.altitude * 180 / Math.PI).toFixed(0)}°, азимут ${(sp.azimuth * 180 / Math.PI).toFixed(0)}°` : 'Солнце за горизонтом';
   }
   const L = Math.hypot(dir.x, dir.y, dir.z) || 1, dist = size * 2.6;
+  { const sc = sun.shadow.camera; sc.left = sc.bottom = -size; sc.right = sc.top = size; sc.near = 0.5; sc.far = size * 5; sc.updateProjectionMatrix(); }
   sun.position.set(cx + dir.x / L * dist, Math.max(0.5, dir.y / L * dist), cz + dir.z / L * dist); sun.target.position.set(cx, 0, cz);
   sun.intensity = 2.2 * k; sun.color.setHSL(0.1, 0.5 + 0.4 * (1 - k), 0.85 + 0.1 * k);
   hemi.intensity = 0.35 + 1.05 * k; amb.intensity = 0.15 + 0.2 * k;
@@ -1438,7 +1452,7 @@ function fillGeo() {
 $('#b-geo').addEventListener('click', () => {
   fillGeo();
   try { $('#g-key').value = localStorage.getItem(KEY_STORE) || ''; } catch (err) {}
-  $('#g-tiles').checked = !!S.geo.tiles; $('#g-cut').checked = S.geo.cut !== false;
+  $('#g-tiles').checked = !!S.geo.tiles; $('#g-cut').checked = S.geo.cut !== false; $('#g-osm').checked = !!S.geo.osm;
   showGround(); geoModal.hidden = false;
 });
 
@@ -1545,6 +1559,111 @@ function patchCut(mat) {
   };
   mat.needsUpdate = true;
 }
+/* ---------- Соседние дома из OpenStreetMap ---------- */
+// Запрос к Overpass API идёт прямо из браузера. Контуры переводятся в метры вокруг точки (lat, lon), которая стоит
+// в центре квартиры, и поворачиваются по компасу чертежа. Высота: height / building:height, иначе этажи × 3 м, иначе 2 этажа.
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const LEVEL_H = 3, OSM_R = 300;
+let nbData = null, nbGroup = null, nbMeshes = [], nbReq = 0, nbSel = null, nbTimer = 0;
+const nbMat = new THREE.MeshStandardMaterial({ color: 0xd9d3c7, roughness: 0.9, transparent: true, opacity: 0.92 });
+const nbMatGuess = new THREE.MeshStandardMaterial({ color: 0xc9cfd6, roughness: 0.9, transparent: true, opacity: 0.85 });
+const nbMatSel = new THREE.MeshStandardMaterial({ color: 0xf0b45a, roughness: 0.8 });
+function osmStatus(t) { const el = document.getElementById('g-osm-status'); if (el) el.textContent = t; }
+const num = (v) => { const m = String(v || '').replace(',', '.').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : NaN; };
+function osmHeight(t) {
+  const minH = isFinite(num(t.min_height)) ? num(t.min_height) : isFinite(num(t['building:min_level'])) ? num(t['building:min_level']) * LEVEL_H : 0;
+  const h = num(t.height) || num(t['building:height']);
+  if (h > 0) return { h, minH, src: 'высота из OSM' };
+  const lv = num(t['building:levels']), rl = num(t['roof:levels']) || 0;
+  if (lv > 0) return { h: (lv + rl) * LEVEL_H, minH, src: `${lv} эт. из OSM` };
+  return { h: 2 * LEVEL_H, minH, src: 'высоты нет в OSM, взято 2 этажа', guess: true };
+}
+function loadOSMSoon() { clearTimeout(nbTimer); nbTimer = setTimeout(loadOSM, 800); }
+async function loadOSM() {
+  const g = S.geo, my = ++nbReq;
+  const q = `[out:json][timeout:25];(way["building"](around:${OSM_R},${g.lat},${g.lon});way["building:part"](around:${OSM_R},${g.lat},${g.lon}););out tags geom;`;
+  osmStatus('Загружаю…');
+  let data = null;
+  for (const url of OVERPASS) {
+    try {
+      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      if (r.ok) { data = await r.json(); break; }
+    } catch (err) {}
+  }
+  if (my !== nbReq || !S.geo.osm) return;
+  if (!data) { osmStatus('Не удалось получить данные OSM: сервер занят или запрос заблокирован'); return; }
+  const lat0 = g.lat * Math.PI / 180, kx = 111320 * Math.cos(lat0), ky = 110540;
+  nbData = [];
+  for (const el of data.elements || []) {
+    if (el.type !== 'way' || !el.geometry || el.geometry.length < 4) continue;
+    const pts = el.geometry.map(p => ({ e: (p.lon - g.lon) * kx, n: (p.lat - g.lat) * ky }));
+    nbData.push({ id: 'w' + el.id, pts, tags: el.tags || {}, part: !!(el.tags && el.tags['building:part']), ...osmHeight(el.tags || {}) });
+  }
+  // если у дома есть части (building:part), сам контур дома не рисуем, чтобы не было двойных объёмов
+  const hasParts = nbData.some(b => b.part);
+  if (hasParts) nbData = nbData.filter(b => b.part || !nbData.some(p => p.part && inPoly(p.pts[0], b.pts)));
+  placeOSM(); $('#osm-credit').hidden = false;
+  sunFrame.size = Math.max(sunFrame.base || sunFrame.size, 45); updateSun();
+  const known = nbData.filter(b => !b.guess).length;
+  osmStatus(nbData.length ? `${nbData.length} домов, у ${known} высота из OSM` : 'В OSM здесь нет контуров домов');
+}
+function inPoly(p, poly) {
+  let ins = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.n > p.n) !== (b.n > p.n) && p.e < (b.e - a.e) * (p.n - a.n) / (b.n - a.n) + a.e) ins = !ins;
+  }
+  return ins;
+}
+function nbHeight(b) { const o = S.geo.nb && S.geo.nb[b.id]; return o > 0 ? o : b.h; }
+function placeOSM() {
+  if (nbGroup) { scene.remove(nbGroup); nbGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  nbGroup = null; nbMeshes = [];
+  if (!nbData || !S.geo.osm) return;
+  const bnd = planBounds(), cx = (bnd.x0 + bnd.x1) / 2, cz = (bnd.y0 + bnd.y1) / 2, th = S.geo.north * Math.PI / 180;
+  const ct = Math.cos(th), st = Math.sin(th);
+  const toW = (p) => ({ x: cx + p.e * ct + p.n * st, z: cz + p.e * st - p.n * ct });
+  nbGroup = new THREE.Group();
+  for (const b of nbData) {
+    // свой дом (контур содержит центр квартиры) пропускаем: квартира стоит в нём
+    if (!b.part && inPoly({ e: 0, n: 0 }, b.pts)) continue;
+    const H = nbHeight(b), h = Math.max(0.5, H - b.minH);
+    const shape = new THREE.Shape(b.pts.slice(0, -1).map(p => { const w = toW(p); return new THREE.Vector2(w.x, w.z); }));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
+    geo.rotateX(Math.PI / 2); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, b === nbSel ? nbMatSel : (b.guess && !(S.geo.nb && S.geo.nb[b.id]) ? nbMatGuess : nbMat));
+    m.position.y = groundY + b.minH + h; m.castShadow = true; m.receiveShadow = true; m.userData.nb = b;
+    nbGroup.add(m); nbMeshes.push(m);
+  }
+  scene.add(nbGroup); need3D = true;
+}
+function clearOSM() { nbReq++; $('#osm-credit').hidden = true; nbData = null; nbSel = null; $('#nb-panel').hidden = true; placeOSM(); osmStatus(''); sunFrame.size = sunFrame.base || sunFrame.size; updateSun(); }
+// клик по дому в режиме обзора
+const nbRay = new THREE.Raycaster(); let nbDown = null;
+c3d.addEventListener('pointerdown', (e) => { nbDown = mode === 'orbit' && nbMeshes.length ? { x: e.clientX, y: e.clientY } : null; });
+c3d.addEventListener('pointerup', (e) => {
+  if (!nbDown || Math.hypot(e.clientX - nbDown.x, e.clientY - nbDown.y) > 5) return;
+  const r = c3d.getBoundingClientRect();
+  nbRay.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = nbRay.intersectObjects(nbMeshes, false)[0];
+  nbSel = hit ? hit.object.userData.nb : null; showNb(); placeOSM();
+});
+function showNb() {
+  const pn = $('#nb-panel'); if (!nbSel) { pn.hidden = true; return; }
+  const b = nbSel, H = nbHeight(b), t = b.tags;
+  $('#nb-title').textContent = t.name || (t['addr:street'] ? `${t['addr:street']} ${t['addr:housenumber'] || ''}` : 'Дом');
+  $('#nb-src').textContent = S.geo.nb && S.geo.nb[b.id] ? 'высота задана вами' : b.src;
+  $('#nb-h').value = H.toFixed(1); $('#nb-lv').value = Math.max(1, Math.round(H / LEVEL_H));
+  pn.hidden = false;
+}
+function setNbH(h) {
+  if (!nbSel || !(h > 0)) return; commit();
+  S.geo.nb = S.geo.nb || {}; S.geo.nb[nbSel.id] = Math.round(clamp(h, 1, 300) * 10) / 10; save(); placeOSM(); showNb();
+}
+$('#nb-h').addEventListener('change', (e) => setNbH(num(e.target.value)));
+$('#nb-lv').addEventListener('change', (e) => setNbH(Math.round(num(e.target.value)) * LEVEL_H));
+$('#nb-reset').addEventListener('click', () => { if (!nbSel) return; commit(); if (S.geo.nb) delete S.geo.nb[nbSel.id]; save(); placeOSM(); showNb(); });
+$('#nb-close').addEventListener('click', () => { nbSel = null; showNb(); placeOSM(); });
 $('#g-close').addEventListener('click', () => { geoModal.hidden = true; });
 $('#g-reground').addEventListener('click', () => { if (tiles) { placeTiles(); tilesStatus('Ищу землю…'); } else tilesStatus('Сначала включите окружение'); });
 let geoCommitted = false;
@@ -1563,8 +1682,11 @@ geoModal.addEventListener('input', (e) => {
   if (id === 'g-key') { try { localStorage.setItem(KEY_STORE, e.target.value.trim()); } catch (err) {} }
   if (id === 'g-tiles') { g.tiles = e.target.checked; g.tiles ? startTiles() : stopTiles(); }
   if (id === 'g-cut') { g.cut = e.target.checked; updateCut(); }
+  if (id === 'g-osm') { g.osm = e.target.checked; g.osm ? loadOSM() : clearOSM(); }
   if (id === 'g-dz' && isFinite(v)) { g.dz = clamp(v, -200, 200); if (tiles) placeTiles(true); }
   if (tiles && (id === 'g-lat' || id === 'g-lon' || id === 'g-north')) placeTiles();
+  if (g.osm && (id === 'g-lat' || id === 'g-lon')) loadOSMSoon();
+  if (g.osm && id === 'g-north') placeOSM();
   save(); updateSun(); draw2D();
 });
 geoModal.addEventListener('change', () => { geoCommitted = false; });
@@ -1606,7 +1728,7 @@ function tick() {
 computeRooms();
 setTool('select');
 updateButtons(); updateHelp();
-requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); if (S.geo.tiles) startTiles(); });
+requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); if (S.geo.tiles) startTiles(); if (S.geo.osm) loadOSM(); });
 window.__plan3d = { get rooms() { return ROOMS.map(r => [r.label ? r.label.text : "?", +r.area.toFixed(2)]); }, get state() { return S; }, get underlay() { return UL; }, view, setMode, setTool };
 </script>
 </html>
