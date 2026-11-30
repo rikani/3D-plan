@@ -114,6 +114,7 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
     <button data-tool="slide" id="t-slide">Раздвижная <kbd>S</kbd></button>
     <button data-tool="window" id="t-window">Окно <kbd>O</kbd></button>
     <button data-tool="column" id="t-column">Колонна <kbd>C</kbd></button>
+    <button data-tool="stair" id="t-stair">Лестница <kbd>L</kbd></button>
     <button data-tool="label" id="t-label">Подпись <kbd>T</kbd></button>
   </div>
   <div class="sep"></div>
@@ -136,6 +137,7 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
 
 <main>
   <section class="pane" aria-label="Чертёж">
+    <div class="pane-head" id="levels-bar" aria-label="Этажи"></div>
     <div class="pane-head" id="inspector"></div>
     <div class="stage"><canvas id="plan" tabindex="0" aria-label="Чертёж плана квартиры"></canvas></div>
     <div class="foot"><span id="hint"></span><span class="coords" id="coords"></span></div>
@@ -266,12 +268,25 @@ function loadState() {
   try { const raw = localStorage.getItem(STORE_KEY); if (raw) { const s = JSON.parse(raw); if (validState(s)) return s; } } catch (e) {}
   return null;
 }
-function validState(s) { return s && Array.isArray(s.walls) && Array.isArray(s.openings); }
+function validState(s) { return s && ((Array.isArray(s.walls) && Array.isArray(s.openings)) || (Array.isArray(s.levels) && s.levels.length && Array.isArray(s.levels[0].walls))); }
+// Этажи: S.levels[i] = { walls, openings, columns, labels, stairs, wallHeight }. S.walls и прочие поля — это поля
+// текущего этажа S.cur (неперечисляемые свойства-ссылки), поэтому весь редактор работает с текущим этажом как раньше.
+const LEVEL_KEYS = ['walls', 'openings', 'columns', 'labels', 'stairs', 'wallHeight'];
+function normLevel(l, wh) {
+  for (const k of ['walls', 'openings', 'columns', 'labels', 'stairs']) l[k] = Array.isArray(l[k]) ? l[k] : [];
+  l.wallHeight = +l.wallHeight || wh || 2.7; return l;
+}
 function normalize(s) {
-  s.wallHeight = +s.wallHeight || 2.7; s.newWallT = +s.newWallT || 0.15;
+  if (!Array.isArray(s.levels) || !s.levels.length) {
+    s.levels = [{ walls: s.walls || [], openings: s.openings || [], columns: s.columns, labels: s.labels, stairs: s.stairs, wallHeight: s.wallHeight }];
+  }
+  for (const k of LEVEL_KEYS) delete s[k];
+  s.levels = s.levels.map(l => normLevel(l));
+  s.cur = Math.max(0, Math.min(s.levels.length - 1, Math.round(+s.cur || 0)));
+  for (const k of LEVEL_KEYS) Object.defineProperty(s, k, { get() { return s.levels[s.cur][k]; }, set(v) { s.levels[s.cur][k] = v; }, enumerable: false, configurable: true });
+  s.newWallT = +s.newWallT || 0.15;
   s.geo = Object.assign({ on: true, lat: 55.7539, lon: 37.6208, tz: 3, north: 0, floor: 1, floorH: 3.0, dz: 0, osm: false, nb: {}, date: new Date().toISOString().slice(0, 10), hour: 13 }, s.geo || {});
-  s.columns = Array.isArray(s.columns) ? s.columns : []; s.labels = Array.isArray(s.labels) ? s.labels : [];
-  s.nextId = Math.max(+s.nextId || 1, ...[...s.walls, ...s.openings, ...s.columns, ...s.labels].map(o => o.id + 1));
+  s.nextId = Math.max(+s.nextId || 1, ...s.levels.flatMap(l => [...l.walls, ...l.openings, ...l.columns, ...l.labels, ...l.stairs]).map(o => o.id + 1));
   return s;
 }
 let S = normalize(loadState() || samplePlan());
@@ -294,7 +309,7 @@ const wallById = (id) => S.walls.find(w => w.id === id);
 const wallH = (w) => (w && w.h > 0 ? w.h : S.wallHeight);
 function selObj() {
   if (!sel) return null;
-  const list = { wall: S.walls, opening: S.openings, column: S.columns, label: S.labels }[sel.kind];
+  const list = { wall: S.walls, opening: S.openings, column: S.columns, label: S.labels, stair: S.stairs }[sel.kind];
   return list ? list.find(o => o.id === sel.id) || null : null;
 }
 const wlen = (w) => Math.hypot(w.bx - w.ax, w.by - w.ay);
@@ -335,10 +350,12 @@ function wallSpans(w) {
   return out;
 }
 
-function planBounds() {
-  if (!S.walls.length) return { x0: 0, y0: 0, x1: 6, y1: 4 };
+function planBounds(li) {
+  const L = li == null ? S.levels : [S.levels[li]];
+  const W = L.flatMap(l => l.walls), C = L.flatMap(l => l.columns);
+  if (!W.length) return { x0: 0, y0: 0, x1: 6, y1: 4 };
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  const pts = S.walls.flatMap(w => [[w.ax, w.ay], [w.bx, w.by]]).concat(S.columns.map(c => [c.x, c.y]));
+  const pts = W.flatMap(w => [[w.ax, w.ay], [w.bx, w.by]]).concat(C.map(c => [c.x, c.y]));
   for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   return { x0, y0, x1, y1 };
 }
@@ -429,7 +446,7 @@ function computeRooms() {
     }
   }
 }
-function changed() { sanitize(); computeRooms(); save(); draw2D(); need3D = true; renderInspector(); updateButtons(); }
+function changed() { sanitize(); computeRooms(); save(); draw2D(); need3D = true; renderInspector(); updateButtons(); renderLevels(); }
 
 /* ===================== 2D-редактор ===================== */
 const cv = $('#plan'), ctx = cv.getContext('2d');
@@ -547,6 +564,96 @@ function snapPoint(p, { from = null, exclude = null } = {}) {
 // угол отрезка в градусах для подписи
 const angDeg = (a, b) => { let d = Math.round(-Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI); if (d < 0) d += 360; return d % 360; };
 
+/* ---------- Лестница ---------- */
+// Прямой марш: центр (x, y), ширина w, длина l, ang — направление подъёма (0 → +x, 90 → +y). Лестница стоит на этаже
+// и ведёт на этаж выше; подъём равен высоте потолка этажа плюс перекрытие.
+const SLAB = 0.3;
+function levelRise(li) { return S.levels[li].wallHeight + SLAB; }
+function levelElev(li) { let e = 0; for (let k = 0; k < li; k++) e += levelRise(k); return e; }
+function stairDir(st) { const a = st.ang * Math.PI / 180; return { x: Math.round(Math.cos(a) * 1e6) / 1e6, y: Math.round(Math.sin(a) * 1e6) / 1e6 }; }
+function stairSteps(st, li = S.cur) { const rise = levelRise(li), n = Math.max(3, Math.round(rise / 0.175)); return { n, rise: rise / n, go: st.l / n, H: rise }; }
+function stairCorners(st) {
+  const d = stairDir(st), n = { x: -d.y, y: d.x }, hl = st.l / 2, hw = st.w / 2;
+  return [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].map(([a, b]) => ({ x: st.x + d.x * a + n.x * b, y: st.y + d.y * a + n.y * b }));
+}
+function inStair(st, x, y, tol = 0) {
+  const d = stairDir(st), rx = x - st.x, ry = y - st.y;
+  return Math.abs(rx * d.x + ry * d.y) <= st.l / 2 + tol && Math.abs(-rx * d.y + ry * d.x) <= st.w / 2 + tol;
+}
+// 0 у нижней ступени, 1 у верхней
+function stairT(st, x, y) { const d = stairDir(st); return clamp(((x - st.x) * d.x + (y - st.y) * d.y) / st.l + 0.5, 0, 1); }
+function stairFromDrag(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  if (Math.abs(dx) < 0.3 && Math.abs(dy) < 0.3) { const l = Math.round(stairSteps({ l: 1 }).n * 0.28 * 100) / 100; return { x: a.x, y: a.y + l / 2, w: 1.0, l, ang: 90 }; }
+  const hor = Math.abs(dx) >= Math.abs(dy);
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, l: Math.max(0.8, hor ? Math.abs(dx) : Math.abs(dy)), w: Math.max(0.6, hor ? Math.abs(dy) : Math.abs(dx)), ang: hor ? (dx > 0 ? 0 : 180) : (dy > 0 ? 90 : 270) };
+}
+function addStair(a, b) {
+  const st = { id: S.nextId++, ...stairFromDrag(a, b) };
+  for (const k of ['x', 'y', 'w', 'l']) st[k] = Math.round(st[k] * 1000) / 1000;
+  S.stairs.push(st); sel = { kind: 'stair', id: st.id };
+  toast(S.cur === S.levels.length - 1 ? 'Лестница добавлена. Добавьте этаж выше кнопкой «+ Этаж», и в его полу появится проём' : 'Лестница добавлена, в полу этажа выше сделан проём');
+}
+function drawStair(c, st, preview, selected) {
+  const q = stairCorners(st).map(v => toScreen(v.x, v.y)), k = stairSteps(st), d = stairDir(st), n = { x: -d.y, y: d.x };
+  const col = selected ? c.accent : preview ? c.accent : c.ink;
+  ctx.globalAlpha = preview ? 0.6 : 1; ctx.fillStyle = c.sheet; ctx.strokeStyle = col; ctx.lineWidth = selected ? 2 : 1.2;
+  ctx.beginPath(); q.forEach((v, i) => i ? ctx.lineTo(v.x, v.y) : ctx.moveTo(v.x, v.y)); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.lineWidth = 0.8;
+  for (let i = 1; i < k.n; i++) {
+    const a = -st.l / 2 + i * st.l / k.n;
+    const p0 = toScreen(st.x + d.x * a - n.x * st.w / 2, st.y + d.y * a - n.y * st.w / 2), p1 = toScreen(st.x + d.x * a + n.x * st.w / 2, st.y + d.y * a + n.y * st.w / 2);
+    ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+  }
+  // стрелка подъёма
+  const s0 = toScreen(st.x - d.x * st.l * 0.4, st.y - d.y * st.l * 0.4), s1 = toScreen(st.x + d.x * st.l * 0.4, st.y + d.y * st.l * 0.4);
+  ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(s0.x, s0.y); ctx.lineTo(s1.x, s1.y); ctx.stroke();
+  const ang = Math.atan2(s1.y - s0.y, s1.x - s0.x);
+  ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s1.x - 9 * Math.cos(ang - 0.45), s1.y - 9 * Math.sin(ang - 0.45)); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s1.x - 9 * Math.cos(ang + 0.45), s1.y - 9 * Math.sin(ang + 0.45)); ctx.stroke();
+  ctx.beginPath(); ctx.arc(s0.x, s0.y, 3, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- Этажи ---------- */
+function renderLevels() {
+  const bar = document.getElementById('levels-bar'); if (!bar) return;
+  let h = `<span class="pane-title">Этажи</span><div class="group">`;
+  S.levels.forEach((l, i) => { h += `<button data-level="${i}" class="${i === S.cur ? 'on' : ''}">Этаж ${i + 1}</button>`; });
+  h += `</div><button id="lv-add" title="Новый пустой этаж сверху">+ Этаж</button><button id="lv-copy" title="Этаж сверху с такими же стенами, окнами и дверями">+ Копия этажа</button>`;
+  if (S.levels.length > 1) h += `<button id="lv-del" class="warn">Удалить этаж ${S.cur + 1}</button>`;
+  h += `<span class="chip">пол на ${levelElev(S.cur).toFixed(2)} м</span>`;
+  bar.innerHTML = h;
+  bar.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => setLevel(+b.dataset.level)));
+  $('#lv-add').addEventListener('click', () => addLevel(false));
+  $('#lv-copy').addEventListener('click', () => addLevel(true));
+  const del = document.getElementById('lv-del'); if (del) del.addEventListener('click', deleteLevel);
+}
+function setLevel(i) {
+  i = clamp(i, 0, S.levels.length - 1); if (drawing) finishChain();
+  const dy = levelElev(i) - levelElev(S.cur);
+  S.cur = i; sel = null; roomStart = null; computeRooms(); save();
+  if (mode === 'orbit' && dy) { camera.position.y += dy; controls.target.y += dy; controls.update(); }
+  renderLevels(); renderInspector(); draw2D(); applyLevelVis();
+}
+function addLevel(copy) {
+  commit();
+  const src = S.levels[S.cur], lv = normLevel({ wallHeight: src.wallHeight });
+  if (copy) {
+    const idMap = new Map();
+    for (const w of src.walls) { const n = { ...w, id: S.nextId++ }; idMap.set(w.id, n.id); lv.walls.push(n); }
+    for (const o of src.openings) if (idMap.has(o.wallId)) lv.openings.push({ ...o, id: S.nextId++, wallId: idMap.get(o.wallId) });
+    for (const c of src.columns) lv.columns.push({ ...c, id: S.nextId++ });
+  }
+  S.levels.push(lv); setLevel(S.levels.length - 1); changed();
+  const hasSt = S.levels[S.cur - 1].stairs.length;
+  toast((copy ? `Этаж ${S.cur + 1} добавлен копией стен, окон и дверей.` : `Этаж ${S.cur + 1} добавлен, этаж ниже виден бледно для обводки.`) + (hasSt ? ' Проём лестницы уже есть' : ' Лестницу ставьте на этаже ниже'));
+}
+function deleteLevel() {
+  if (S.levels.length < 2) return;
+  commit(); const n = S.cur + 1; S.levels.splice(S.cur, 1); S.cur = Math.max(0, S.cur - 1); sel = null; changed();
+  toast(`Этаж ${n} удалён. Вернуть: Ctrl+Z`);
+}
+
 /* ---------- Балкон / веранда ---------- */
 // Балкон рисуется цепочкой стеклянных стен (ограждение 1,1 м), как обычные стены. Когда цепочка закончена,
 // внутрь ставится подпись «Балкон» с террасной доской и без потолка.
@@ -585,6 +692,7 @@ function hitTest(p) {
   const tol = 8 / view.scale;
   for (const l of S.labels) { const sp = toScreen(l.x, l.y), q = toScreen(p.x, p.y); if (Math.abs(sp.x - q.x) < Math.max(24, l.text.length * 4.5) && Math.abs(sp.y - q.y) < 10) return { kind: 'label', o: l }; }
   for (const c of S.columns) if (Math.abs(p.x - c.x) <= c.w / 2 + tol && Math.abs(p.y - c.y) <= c.d / 2 + tol) return { kind: 'column', o: c };
+  for (const st of S.stairs) if (inStair(st, p.x, p.y, tol)) return { kind: 'stair', o: st };
   for (const o of S.openings) {
     const w = wallById(o.wallId), pr = proj(w, p);
     if (Math.abs(pr.s - o.pos) <= o.width / 2 && pr.dist <= w.t / 2 + tol) return { kind: 'opening', o };
@@ -651,6 +759,19 @@ function draw2D() {
   for (const r of ROOMS) { ctx.fillStyle = tint[r.floor]; for (const q of r.rects) { const a = toScreen(q.x0, q.y0); ctx.fillRect(a.x, a.y, (q.x1 - q.x0) * view.scale + 0.5, (q.y1 - q.y0) * view.scale + 0.5); } }
   ctx.globalAlpha = 1;
 
+  // этаж ниже — бледно, для обводки; проёмы лестниц снизу — пунктиром
+  if (S.cur > 0) {
+    const lo = S.levels[S.cur - 1];
+    ctx.globalAlpha = 0.22;
+    for (const w of lo.walls) fillQuad(quad(w, -w.t / 2, wlen(w) + w.t / 2, w.t / 2), c.muted);
+    ctx.globalAlpha = 1;
+    for (const st of lo.stairs) {
+      const q = stairCorners(st).map(v => toScreen(v.x, v.y));
+      ctx.strokeStyle = c.muted; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); q.forEach((v, i) => i ? ctx.lineTo(v.x, v.y) : ctx.moveTo(v.x, v.y)); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+      const m = toScreen(st.x, st.y); ctx.font = `11px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = c.muted; ctx.fillText('проём лестницы', m.x, m.y);
+    }
+  }
   // стены
   for (const w of S.walls) {
     const selected = sel && sel.kind === 'wall' && sel.id === w.id;
@@ -698,6 +819,8 @@ function draw2D() {
     const selected = sel && sel.kind === 'column' && sel.id === col.id, a = toScreen(col.x - col.w / 2, col.y - col.d / 2);
     ctx.fillStyle = selected ? c.accent : c.wall; ctx.fillRect(a.x, a.y, col.w * view.scale, col.d * view.scale);
   }
+  // лестницы
+  for (const st of S.stairs) drawStair(c, st, false, sel && sel.kind === 'stair' && sel.id === st.id);
   // площади комнат без подписи
   ctx.font = `11px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = c.muted;
   for (const r of ROOMS) if (!r.label) { const q = toScreen(r.cx, r.cy); ctx.fillText(r.area.toFixed(1) + ' м²', q.x, q.y); }
@@ -745,6 +868,10 @@ function draw2D() {
     const L = Math.hypot(cursor.x - drawing.x, cursor.y - drawing.y);
     label(c, `${L.toFixed(2)} м · ${angDeg(drawing, cursor)}°`, (a.x + b.x) / 2, (a.y + b.y) / 2 - 16);
   }
+  if (tool === 'stair' && roomStart && cursor) {
+    const st = stairFromDrag(roomStart, cursor); drawStair(c, st, true);
+    label(c, `${st.w.toFixed(2)} × ${st.l.toFixed(2)} м · ${stairSteps(st).n} ступ.`, toScreen(st.x, st.y).x, toScreen(st.x, st.y).y - 18);
+  }
   if (tool === 'room' && roomStart && cursor) {
     const a = toScreen(roomStart.x, roomStart.y), b = toScreen(cursor.x, cursor.y);
     ctx.strokeStyle = c.accent; ctx.lineWidth = Math.max(2, S.newWallT * view.scale); ctx.globalAlpha = 0.5;
@@ -763,7 +890,7 @@ function draw2D() {
     ctx.fillStyle = c.danger; for (const q of [a, b]) { ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, Math.PI * 2); ctx.fill(); }
   }
   // курсор привязки
-  if (cursor && (tool === 'wall' || tool === 'room' || tool === 'balcony')) {
+  if (cursor && (tool === 'wall' || tool === 'room' || tool === 'balcony' || tool === 'stair')) {
     const s = toScreen(cursor.x, cursor.y);
     ctx.strokeStyle = c.accent; ctx.lineWidth = 1.5;
     ctx.beginPath(); if (cursor.snapped) ctx.rect(s.x - 5, s.y - 5, 10, 10); else { ctx.moveTo(s.x - 6, s.y); ctx.lineTo(s.x + 6, s.y); ctx.moveTo(s.x, s.y - 6); ctx.lineTo(s.x, s.y + 6); } ctx.stroke();
@@ -849,7 +976,7 @@ cv.addEventListener('pointerdown', (e) => {
     if (!UL) { toast('Сначала загрузите подложку'); return; }
     commit(); drag = { type: 'ul', px: p.x, py: p.y, x: UL.x, y: UL.y }; cv.setPointerCapture(e.pointerId); return;
   }
-  if (tool === 'room') { const q = snapPoint(p); roomStart = { x: q.x, y: q.y }; cv.setPointerCapture(e.pointerId); return; }
+  if (tool === 'room' || tool === 'stair') { const q = snapPoint(p); roomStart = { x: q.x, y: q.y }; cv.setPointerCapture(e.pointerId); return; }
   if (tool === 'column') {
     const q = snapPoint(p); commit();
     const c = { id: S.nextId++, x: q.x, y: q.y, w: 0.3, d: 0.3 }; S.columns.push(c); sel = { kind: 'column', id: c.id }; changed(); return;
@@ -876,7 +1003,7 @@ cv.addEventListener('pointerdown', (e) => {
   // select
   const hit = hitTest(p);
   if (hit && hit.kind === 'end') { commit(); drag = { type: 'end', group: hit.group, moved: false }; sel = null; cv.setPointerCapture(e.pointerId); renderInspector(); return; }
-  if (hit && (hit.kind === 'column' || hit.kind === 'label')) { commit(); sel = { kind: hit.kind, id: hit.o.id }; drag = { type: 'move', o: hit.o, dx: hit.o.x - p.x, dy: hit.o.y - p.y, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
+  if (hit && (hit.kind === 'column' || hit.kind === 'label' || hit.kind === 'stair')) { commit(); sel = { kind: hit.kind, id: hit.o.id }; drag = { type: 'move', o: hit.o, dx: hit.o.x - p.x, dy: hit.o.y - p.y, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
   if (hit && hit.kind === 'opening') { commit(); sel = { kind: 'opening', id: hit.o.id }; drag = { type: 'opening', o: hit.o, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
   if (hit && hit.kind === 'wall') {
     sel = { kind: 'wall', id: hit.w.id }; commit();
@@ -922,7 +1049,7 @@ cv.addEventListener('pointermove', (e) => {
     o.pos = clamp(rMove(pr.s), lo, hi); drag.moved = true; changed(); return;
   }
   if (tool === 'wall' || tool === 'balcony') cursor = snapPoint(p, { from: drawing });
-  else if (tool === 'room') cursor = snapPoint(p);
+  else if (tool === 'room' || tool === 'stair') cursor = snapPoint(p);
   else cursor = p;
   hoverOpening = isOpeningTool(tool) ? openingCandidate(p, tool) : null;
   if (tool === 'select') { const h = hitTest(p); cv.style.cursor = h ? (h.kind === 'end' || h.kind === 'wall' ? 'move' : 'pointer') : 'grab'; }
@@ -930,6 +1057,10 @@ cv.addEventListener('pointermove', (e) => {
   draw2D();
 });
 cv.addEventListener('pointerup', (e) => {
+  if (tool === 'stair' && roomStart) {
+    const a = roomStart, b = snapPoint(toWorld(evPoint(e).sx, evPoint(e).sy));
+    commit(); addStair(a, b); changed(); roomStart = null; draw2D();
+  }
   if (tool === 'room' && roomStart && cursor) {
     const a = roomStart, b = snapPoint(toWorld(evPoint(e).sx, evPoint(e).sy));
     if (Math.abs(b.x - a.x) > 0.3 && Math.abs(b.y - a.y) > 0.3) {
@@ -949,7 +1080,7 @@ cv.addEventListener('dblclick', (e) => {
   if (tool === 'wall' || tool === 'balcony') { finishChain(); return; }
   const p = toWorld(evPoint(e).sx, evPoint(e).sy);
   S.start = { x: p.x, y: p.y }; save();
-  if (mode === 'walk') { camera.position.x = p.x; camera.position.z = p.y; collide(camera.position); }
+  if (mode === 'walk') { walkFy = levelElev(S.cur); walkLevel = -1; camera.position.x = p.x; camera.position.z = p.y; walkSettle(camera.position); collide(camera.position); }
   draw2D(); toast(mode === 'walk' ? 'Вы перешли в эту точку' : 'Точка старта прогулки перенесена');
 });
 cv.addEventListener('wheel', (e) => {
@@ -972,6 +1103,7 @@ function setTool(t) {
     arch: 'Клик по стене ставит проём без двери шириной 0,9 м.',
     slide: 'Клик по стене ставит раздвижную стеклянную дверь шириной 2,4 м, например выход на веранду.',
     column: 'Клик ставит колонну 30 × 30 см. Размер меняется в полях сверху, колонну можно перетаскивать в режиме «Выбор».',
+    stair: 'Протяните прямоугольник лестницы от нижней ступени к верхней: подъём идёт в сторону, куда тянете. Лестница ведёт на этаж выше, в его полу появится проём. Ширину, длину и направление можно поменять сверху.',
     balcony: 'Кликами ставьте точки стеклянного ограждения от стены дома и обратно к ней. Shift даёт углы по 45°. Двойной клик, Esc или правая кнопка заканчивают: внутри появится «Балкон» с террасной доской и без потолка. Высоту стекла и материал любой стены можно поменять сверху.',
     label: 'Клик ставит подпись комнаты. Текст меняется в поле сверху, подпись можно перетаскивать в режиме «Выбор».',
     scale: 'Кликните по двум концам размера, который знаете (например, по длине стены с подписью), и введите его длину в метрах.',
@@ -1007,6 +1139,12 @@ function renderInspector() {
     if (s.type === 'window') html += numField('f-sill', 'Подоконник', s.sill);
     if (s.type === 'door') html += `<button id="f-flipH">Петли с другой стороны</button><button id="f-flipS">Открывать в другую сторону</button>`;
     html += `<button id="f-del" class="warn">Удалить</button>`;
+  } else if (sel && sel.kind === 'stair') {
+    const k = stairSteps(s);
+    html += `<span class="pane-title">Лестница</span>` + numField('f-sw', 'Ширина', s.w) + numField('f-sl', 'Длина', s.l);
+    html += `<span class="chip">${k.n} ступеней · подъём ${Math.round(k.rise * 1000)} мм · проступь ${Math.round(k.go * 1000)} мм</span>`;
+    html += `<button id="f-srev">Развернуть</button><button id="f-srot">Повернуть на 90°</button><button id="f-del" class="warn">Удалить</button>`;
+    if (S.cur === S.levels.length - 1) html += `<span class="field">Выше этажа нет: добавьте его кнопкой «+ Этаж»</span>`;
   } else if (sel && sel.kind === 'column') {
     html += `<span class="pane-title">Колонна</span>` + numField('f-cw', 'Ширина', s.w) + numField('f-cd', 'Глубина', s.d) + `<button id="f-del" class="warn">Удалить</button>`;
   } else if (sel && sel.kind === 'label') {
@@ -1042,6 +1180,11 @@ function renderInspector() {
     const fh = document.getElementById('f-flipH'); if (fh) fh.addEventListener('click', () => { commit(); s.flipH = !s.flipH; changed(); });
     const fs = document.getElementById('f-flipS'); if (fs) fs.addEventListener('click', () => { commit(); s.flipS = !s.flipS; changed(); });
   }
+  if (sel && sel.kind === 'stair') {
+    bind('f-sw', v => { s.w = clamp(v, 0.5, 4); }); bind('f-sl', v => { s.l = clamp(v, 0.8, 12); });
+    const rv = document.getElementById('f-srev'); if (rv) rv.addEventListener('click', () => { commit(); s.ang = (s.ang + 180) % 360; changed(); });
+    const ro = document.getElementById('f-srot'); if (ro) ro.addEventListener('click', () => { commit(); s.ang = (s.ang + 90) % 360; changed(); });
+  }
   if (sel && sel.kind === 'column') { bind('f-cw', v => { s.w = clamp(v, 0.05, 3); }); bind('f-cd', v => { s.d = clamp(v, 0.05, 3); }); }
   if (sel && sel.kind === 'label') {
     const tx = document.getElementById('f-text'); tx.value = s.text;
@@ -1067,6 +1210,7 @@ function deleteSelected() {
   if (sel.kind === 'wall') { S.walls = S.walls.filter(w => w.id !== sel.id); S.openings = S.openings.filter(o => o.wallId !== sel.id); }
   else if (sel.kind === 'opening') S.openings = S.openings.filter(o => o.id !== sel.id);
   else if (sel.kind === 'column') S.columns = S.columns.filter(o => o.id !== sel.id);
+  else if (sel.kind === 'stair') S.stairs = S.stairs.filter(o => o.id !== sel.id);
   else if (sel.kind === 'label') S.labels = S.labels.filter(o => o.id !== sel.id);
   sel = null; changed();
 }
@@ -1103,7 +1247,7 @@ $('#j-load').addEventListener('click', () => {
   try {
     const s = JSON.parse($('#json-text').value);
     if (!validState(s)) throw new Error('bad');
-    commit(); S = normalize({ walls: s.walls, openings: s.openings, columns: s.columns, labels: s.labels, geo: s.geo, wallHeight: s.wallHeight, newWallT: s.newWallT, nextId: s.nextId, start: s.start });
+    commit(); S = normalize({ levels: s.levels, cur: s.cur, walls: s.walls, openings: s.openings, columns: s.columns, labels: s.labels, stairs: s.stairs, geo: s.geo, wallHeight: s.wallHeight, newWallT: s.newWallT, nextId: s.nextId, start: s.start });
     sel = null; changed(); fit(); frameOrbit(); modal.hidden = true; toast('План загружен');
   } catch (err) { toast('Не получилось прочитать JSON: нужны поля walls и openings'); }
 });
@@ -1120,7 +1264,7 @@ window.addEventListener('keydown', (e) => {
   const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (ARROWS[e.code] && sel && mode !== 'walk') { e.preventDefault(); const st = e.shiftKey ? 0.1 : 0.01; nudgeSelected(ARROWS[e.code][0] * st, ARROWS[e.code][1] * st); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { if (sel) { e.preventDefault(); deleteSelected(); } return; }
-  const map = { KeyV: 'select', KeyW: 'wall', KeyR: 'room', KeyD: 'door', KeyO: 'window', KeyM: 'scale', KeyP: 'arch', KeyS: 'slide', KeyC: 'column', KeyT: 'label', KeyB: 'balcony' };
+  const map = { KeyV: 'select', KeyW: 'wall', KeyR: 'room', KeyD: 'door', KeyO: 'window', KeyM: 'scale', KeyP: 'arch', KeyS: 'slide', KeyC: 'column', KeyT: 'label', KeyB: 'balcony', KeyL: 'stair' };
   if (map[e.code]) setTool(map[e.code]);
 });
 window.addEventListener('keyup', (e) => { keys.delete(e.code); if (e.key === 'Shift') shiftDown = false; });
@@ -1203,23 +1347,56 @@ const M = {
   handle: new THREE.MeshStandardMaterial({ color: 0xb8b8b8, metalness: 0.8, roughness: 0.3 }),
   building: new THREE.MeshStandardMaterial({ color: 0xc9c4bb, roughness: 0.95 }),
 };
-let group = null, ceilings = [], colliders = [];
+let group = null, ceilings = [], colliders = [], tgt = null, levelInfo = [];
+const M_STAIR = new THREE.MeshStandardMaterial({ color: 0xcdb595, roughness: 0.75 });
 let ceilMode = 'auto'; // auto | on | off
 
 function box(cx, cz, y0, y1, len, depth, ang, mat, shadows = true) {
   if (len < 0.002 || y1 - y0 < 0.002 || depth < 0.002) return null;
   const m = new THREE.Mesh(new THREE.BoxGeometry(len, y1 - y0, depth), mat);
   m.position.set(cx, (y0 + y1) / 2, cz); m.rotation.y = -ang;
-  m.castShadow = shadows; m.receiveShadow = true; group.add(m); return m;
+  m.castShadow = shadows; m.receiveShadow = true; (tgt || group).add(m); return m;
 }
 
+// Прямоугольники пола/потолка без проёмов лестниц
+function cutRects(rects, holes) {
+  let out = rects;
+  for (const h of holes) {
+    const nx = [];
+    for (const r of out) {
+      if (h.x1 <= r.x0 || h.x0 >= r.x1 || h.y1 <= r.y0 || h.y0 >= r.y1) { nx.push(r); continue; }
+      if (h.y0 > r.y0) nx.push({ x0: r.x0, x1: r.x1, y0: r.y0, y1: h.y0 });
+      if (h.y1 < r.y1) nx.push({ x0: r.x0, x1: r.x1, y0: h.y1, y1: r.y1 });
+      const y0 = Math.max(r.y0, h.y0), y1 = Math.min(r.y1, h.y1);
+      if (h.x0 > r.x0) nx.push({ x0: r.x0, x1: h.x0, y0, y1 });
+      if (h.x1 < r.x1) nx.push({ x0: h.x1, x1: r.x1, y0, y1 });
+    }
+    out = nx;
+  }
+  return out;
+}
+function stairBox(st) { const q = stairCorners(st); return { x0: Math.min(...q.map(v => v.x)), x1: Math.max(...q.map(v => v.x)), y0: Math.min(...q.map(v => v.y)), y1: Math.max(...q.map(v => v.y)) }; }
+function buildStairs(li) {
+  for (const st of S.levels[li].stairs) {
+    const k = stairSteps(st, li), d = stairDir(st), ang = Math.atan2(d.y, d.x);
+    for (let i = 0; i < k.n; i++) {
+      const a = -st.l / 2 + (i + 0.5) * k.go;
+      box(st.x + d.x * a, st.y + d.y * a, 0, (i + 1) * k.rise, k.go + 0.005, st.w, ang, M_STAIR);
+    }
+  }
+}
 function build3D() {
   if (group) { scene.remove(group); group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
-  group = new THREE.Group(); colliders = [];
-  const H = S.wallHeight;
+  group = new THREE.Group(); levelInfo = []; ceilings = [];
+  const cur0 = S.cur;
+  for (let li = 0; li < S.levels.length; li++) {
+    S.cur = li; computeRooms();
+    const lg = new THREE.Group(); lg.position.y = levelElev(li); group.add(lg); tgt = lg; colliders = [];
+    const above = li < S.levels.length - 1, H = S.wallHeight, lb = planBounds(li), pad = 0.3;
+    const holesHere = S.stairs.map(stairBox), holesBelow = li > 0 ? S.levels[li - 1].stairs.map(stairBox) : [];
   for (const w of S.walls) {
     const L = wlen(w); if (L < 0.01) continue;
-    const WH = wallH(w);
+    const WH = wallH(w) + (above && !(w.h > 0) && w.mat !== 'glass' ? SLAB : 0);
     const d = wdir(w), n = { x: -d.y, y: d.x }, ang = Math.atan2(d.y, d.x);
     const at = (s, off = 0) => ({ x: w.ax + d.x * s + n.x * off, z: w.ay + d.y * s + n.y * off });
     const piece = (s0, s1, y0, y1, depth = w.t, off = 0, mat = M.wall, sh = true) => { const c = at((s0 + s1) / 2, off); return box(c.x, c.z, y0, y1, s1 - s0, depth, ang, mat, sh); };
@@ -1273,24 +1450,16 @@ function build3D() {
     }
   }
   for (const c of S.columns) {
-    box(c.x, c.y, 0, H, c.w, c.d, 0, M.wall);
+    box(c.x, c.y, 0, H + (above ? SLAB : 0), c.w, c.d, 0, M.wall);
     const long = c.w >= c.d, r = Math.min(c.w, c.d) / 2, half = Math.max(c.w, c.d) / 2 - r;
     colliders.push(long ? { a: { x: c.x - half, z: c.y }, b: { x: c.x + half, z: c.y }, h: r } : { a: { x: c.x, z: c.y - half }, b: { x: c.x, z: c.y + half }, h: r });
   }
-  const b = planBounds(), pad = 0.3, bw = b.x1 - b.x0 + pad * 2, bh = b.y1 - b.y0 + pad * 2, cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), M.ground);
-  // этаж: земля опускается, под квартирой — корпус дома
-  const gy = -Math.max(0, (S.geo.floor || 1) - 1) * (S.geo.floorH || 3) - 0.02;
-  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); ground.receiveShadow = true; ground.visible = !tiles; group.add(ground);
-  if (gy !== groundY) { groundY = gy; if (tiles) placeTiles(true); }
-  if (gy < -0.5) box(cx, cz, gy, -0.01, b.x1 - b.x0 + 0.4, b.y1 - b.y0 + 0.4, 0, M.building);
-  ceilings = [];
   if (ROOMS.length) {
     // пол и потолок у каждой комнаты свои; прямоугольники чуть заходят под стены, чтобы не было щелей
     for (const r of ROOMS) {
       const fm = FLOOR_MAT[r.floor] || FLOOR_MAT.parquet;
-      const f = new THREE.Mesh(rectsGeometry(r.rects, 0.002, fm.size, false, CELL * 1.5), fm.mat); f.receiveShadow = true; group.add(f);
-      if (r.ceiling) { const cm = new THREE.Mesh(rectsGeometry(r.rects, H, 1, true, CELL * 1.5), M.ceil); cm.receiveShadow = true; group.add(cm); ceilings.push(cm); }
+      const f = new THREE.Mesh(rectsGeometry(cutRects(r.rects, holesBelow), 0.002, fm.size, false, CELL * 1.5), fm.mat); f.receiveShadow = true; tgt.add(f);
+      if (r.ceiling) { const cm = new THREE.Mesh(rectsGeometry(cutRects(r.rects, holesHere), H, 1, true, CELL * 1.5), M.ceil); cm.receiveShadow = true; tgt.add(cm); ceilings.push(cm); }
     }
     // пороги под проходными проёмами
     for (const o of S.openings) if (PASSABLE.has(o.type)) {
@@ -1299,16 +1468,31 @@ function build3D() {
     }
   } else {
     // комнаты не замкнуты — общий пол и потолок по габаритам
-    const fm = FLOOR_MAT.parquet, rect = [{ x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad }];
-    const f = new THREE.Mesh(rectsGeometry(rect, 0.002, fm.size, false, 0), fm.mat); f.receiveShadow = true; group.add(f);
-    const cm = new THREE.Mesh(rectsGeometry(rect, H, 1, true, 0), M.ceil); group.add(cm); ceilings.push(cm);
+    const fm = FLOOR_MAT.parquet, rect = [{ x0: lb.x0 - pad, y0: lb.y0 - pad, x1: lb.x1 + pad, y1: lb.y1 + pad }];
+    const f = new THREE.Mesh(rectsGeometry(cutRects(rect, holesBelow), 0.002, fm.size, false, 0), fm.mat); f.receiveShadow = true; tgt.add(f);
+    const cm = new THREE.Mesh(rectsGeometry(cutRects(rect, holesHere), H, 1, true, 0), M.ceil); tgt.add(cm); ceilings.push(cm);
   }
+    buildStairs(li);
+    levelInfo.push({ g: lg, elev: lg.position.y, colliders, bounds: lb, holes: holesBelow });
+  }
+  S.cur = cur0; computeRooms(); tgt = group; colliders = levelInfo[mode === 'walk' ? clamp(walkLevel, 0, levelInfo.length - 1) : S.cur].colliders;
+  const H = S.wallHeight;
+  const b = planBounds(), pad = 0.3, bw = b.x1 - b.x0 + pad * 2, bh = b.y1 - b.y0 + pad * 2, cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), M.ground);
+  // этаж: земля опускается, под квартирой — корпус дома
+  const gy = -Math.max(0, (S.geo.floor || 1) - 1) * (S.geo.floorH || 3) - 0.02;
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); ground.receiveShadow = true; ground.visible = !tiles; group.add(ground);
+  if (gy !== groundY) { groundY = gy; if (tiles) placeTiles(true); }
+  if (gy < -0.5) box(cx, cz, gy, -0.01, b.x1 - b.x0 + 0.4, b.y1 - b.y0 + 0.4, 0, M.building);
   scene.add(group);
   const size = Math.max(bw, bh, 4);
   sunFrame = { cx, cz, size, base: size }; if (S.geo.osm) sunFrame.size = Math.max(size, 45); updateSun();
   if (nbGroup) placeOSM();
   interiorLight.position.set(cx, H - 0.3, cz);
-  applyCeiling();
+  applyCeiling(); applyLevelVis();
+}
+function applyLevelVis() {
+  levelInfo.forEach((L, i) => { L.g.visible = mode === 'walk' || i <= S.cur; });
 }
 function applyCeiling() {
   const on = ceilMode === 'on' || (ceilMode === 'auto' && mode === 'walk');
@@ -1319,14 +1503,16 @@ $('#b-ceil').addEventListener('click', () => { ceilMode = ceilMode === 'auto' ? 
 
 function frameOrbit() {
   const b = planBounds(), cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2, size = Math.max(b.x1 - b.x0, b.y1 - b.y0, 4);
-  controls.target.set(cx, 0.8, cz);
-  camera.position.set(cx + size * 0.55, size * 1.05, cz + size * 1.0);
+  const e0 = levelElev(S.cur);
+  controls.target.set(cx, e0 + 0.8, cz);
+  camera.position.set(cx + size * 0.55, e0 + size * 1.05, cz + size * 1.0);
   controls.update();
 }
 
 /* ---------- Прогулка от первого лица ---------- */
 let mode = 'orbit';
 const EYE = 1.6, RADIUS = 0.25;
+let walkFy = 0, walkLevel = 0;
 const look = { yaw: 0, pitch: 0 };
 const keys = new Set();
 const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE']);
@@ -1341,6 +1527,32 @@ function collide(p) {
     if (dist < m) { if (dist < 1e-6) { dx = -vz; dz = vx; dist = Math.hypot(dx, dz); } p.x = qx + dx / dist * m; p.z = qz + dz / dist * m; }
   }
 }
+// Опора под ногами: пол этажа (кроме проёмов лестниц) или ступени. Подняться можно на 35 см за шаг, вниз — сколько угодно.
+function supportAt(x, z, fy) {
+  let best = -Infinity;
+  levelInfo.forEach((L, li) => {
+    if (L.elev > fy + 0.35 || L.elev <= best) return;
+    if (li > 0) {
+      const b = L.bounds; if (x < b.x0 - 0.3 || x > b.x1 + 0.3 || z < b.y0 - 0.3 || z > b.y1 + 0.3) return;
+      if (L.holes.some(h => x > h.x0 && x < h.x1 && z > h.y0 && z < h.y1)) return;
+    }
+    best = L.elev;
+  });
+  S.levels.forEach((lv, li) => {
+    if (!levelInfo[li]) return;
+    for (const st of lv.stairs) if (inStair(st, x, z, 0.05)) {
+      const y = levelInfo[li].elev + stairT(st, x, z) * levelRise(li);
+      if (y <= fy + 0.35 && y > best) best = y;
+    }
+  });
+  return best === -Infinity ? 0 : best;
+}
+function walkSettle(p) {
+  walkFy = supportAt(p.x, p.z, walkFy);
+  let lv = 0; levelInfo.forEach((L, i) => { if (L.elev <= walkFy + 0.5) lv = i; });
+  if (lv !== walkLevel) { walkLevel = lv; colliders = levelInfo[lv].colliders; }
+  p.y = walkFy + EYE;
+}
 function setMode(m) {
   if (m === mode) return;
   mode = m;
@@ -1350,7 +1562,8 @@ function setMode(m) {
     controls.enabled = false;
     if (need3D) { build3D(); need3D = false; }
     const st = S.start || (() => { const b = planBounds(); return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; })();
-    camera.position.set(st.x, EYE, st.y); collide(camera.position);
+    walkLevel = S.cur; walkFy = levelElev(S.cur); colliders = levelInfo[S.cur].colliders;
+    camera.position.set(st.x, walkFy + EYE, st.y); collide(camera.position); walkSettle(camera.position);
     look.yaw = 0; look.pitch = 0; applyLook();
     camera.fov = 70; camera.updateProjectionMatrix();
     $('#crosshair').hidden = false; c3d.focus({ preventScroll: true });
@@ -1359,7 +1572,9 @@ function setMode(m) {
     controls.enabled = true; camera.fov = 55; camera.updateProjectionMatrix();
     if (orbitSaved) { camera.position.copy(orbitSaved.pos); controls.target.copy(orbitSaved.target); } else frameOrbit();
     controls.update(); keys.clear(); $('#crosshair').hidden = true;
+    colliders = levelInfo[S.cur] ? levelInfo[S.cur].colliders : colliders;
   }
+  applyLevelVis();
   applyCeiling(); updateHelp(); draw2D();
 }
 function applyLook() { camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ'); }
@@ -1711,8 +1926,7 @@ function tick() {
     if (f || r) {
       const len = Math.hypot(f, r), fx = -Math.sin(look.yaw), fz = -Math.cos(look.yaw), rx = Math.cos(look.yaw), rz = -Math.sin(look.yaw);
       const p = camera.position, steps = 3;
-      for (let i = 0; i < steps; i++) { p.x += (fx * f + rx * r) / len * sp / steps; p.z += (fz * f + rz * r) / len * sp / steps; collide(p); }
-      p.y = EYE;
+      for (let i = 0; i < steps; i++) { p.x += (fx * f + rx * r) / len * sp / steps; p.z += (fz * f + rz * r) / len * sp / steps; collide(p); walkSettle(p); }
     }
     if (++mapTick % 3 === 0) draw2D();
   } else controls.update();
@@ -1726,6 +1940,7 @@ function tick() {
 
 /* ---------- Старт ---------- */
 computeRooms();
+renderLevels();
 setTool('select');
 updateButtons(); updateHelp();
 requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); if (S.geo.tiles) startTiles(); if (S.geo.osm) loadOSM(); });
