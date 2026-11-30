@@ -535,27 +535,20 @@ function snapPoint(p, { from = null, exclude = null } = {}) {
 const angDeg = (a, b) => { let d = Math.round(-Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI); if (d < 0) d += 360; return d % 360; };
 
 /* ---------- Балкон / веранда ---------- */
-// Прямоугольник с парапетом 1 м. Сторона, которая ложится на существующую стену дома, парапетом не становится.
-const PARAPET = { h: 1.0, t: 0.1 };
-function sideOnWall(p0, p1) {
-  const m = { x: (p0[0] + p1[0]) / 2, y: (p0[1] + p1[1]) / 2 }, L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
-  const sd = { x: (p1[0] - p0[0]) / L, y: (p1[1] - p0[1]) / L };
-  return S.walls.some(w => {
-    const d = wdir(w); if (Math.abs(d.x * sd.y - d.y * sd.x) > 0.02) return false;
-    const pr = proj(w, m); return pr.s > 0 && pr.s < pr.L && pr.dist <= w.t / 2 + 0.06;
-  });
-}
-function addBalcony(pts) {
-  let skipped = 0;
-  for (let i = 0; i < 4; i++) {
-    const p0 = pts[i], p1 = pts[(i + 1) % 4];
-    if (sideOnWall(p0, p1)) { skipped++; continue; }
-    S.walls.push({ id: S.nextId++, ax: p0[0], ay: p0[1], bx: p1[0], by: p1[1], t: PARAPET.t, h: PARAPET.h });
+// Балкон рисуется цепочкой стеклянных стен (ограждение 1,1 м), как обычные стены. Когда цепочка закончена,
+// внутрь ставится подпись «Балкон» с террасной доской и без потолка.
+const GLASS = { h: 1.1, t: 0.05 };
+function finishChain() {
+  const ch = drawing; drawing = null;
+  if (ch && ch.balcony && ch.pts.length >= 3) {
+    const pts = ch.closed ? ch.pts.slice(0, -1) : ch.pts;
+    const cx = pts.reduce((a, q) => a + q.x, 0) / pts.length, cy = pts.reduce((a, q) => a + q.y, 0) / pts.length;
+    commit();
+    const l = { id: S.nextId++, text: 'Балкон', x: Math.round(cx * 100) / 100, y: Math.round(cy * 100) / 100, floor: 'deck', ceiling: false };
+    S.labels.push(l); sel = { kind: 'label', id: l.id }; changed();
+    toast(ch.closed ? 'Балкон готов' : 'Балкон готов. Чтобы на него выйти, поставьте в стену дома дверь или «Раздвижную»');
   }
-  const cx = (pts[0][0] + pts[2][0]) / 2, cy = (pts[0][1] + pts[2][1]) / 2;
-  const l = { id: S.nextId++, text: 'Балкон', x: Math.round(cx * 100) / 100, y: Math.round(cy * 100) / 100, floor: 'deck', ceiling: false };
-  S.labels.push(l); sel = { kind: 'label', id: l.id };
-  toast(skipped ? 'Балкон добавлен. Чтобы на него выйти, поставьте в стену дома дверь или «Раздвижную»' : 'Балкон добавлен. Пристройте его к стене дома, чтобы он стал отдельной зоной');
+  draw2D();
 }
 
 /* ---------- Сдвиг стены перпендикулярно себе вместе с примыкающими концами ---------- */
@@ -648,7 +641,7 @@ function draw2D() {
   // стены
   for (const w of S.walls) {
     const selected = sel && sel.kind === 'wall' && sel.id === w.id;
-    const color = selected ? c.accent : c.wall;
+    const color = selected ? c.accent : w.mat === 'glass' ? c.win : c.wall;
     for (const sp of wallSpans(w)) {
       if (sp.kind === 'solid') { fillQuad(quad(w, sp.s0, sp.s1, w.t / 2), color); continue; }
       const o = sp.o, oSel = sel && sel.kind === 'opening' && sel.id === o.id;
@@ -732,14 +725,14 @@ function draw2D() {
   }
 
   // предпросмотр стены
-  if (tool === 'wall' && drawing && cursor) {
+  if ((tool === 'wall' || tool === 'balcony') && drawing && cursor) {
     const a = toScreen(drawing.x, drawing.y), b = toScreen(cursor.x, cursor.y);
-    ctx.strokeStyle = c.accent; ctx.lineWidth = Math.max(2, S.newWallT * view.scale); ctx.globalAlpha = 0.5; ctx.lineCap = 'square';
+    ctx.strokeStyle = tool === 'balcony' ? c.win : c.accent; ctx.lineWidth = Math.max(2, (tool === 'balcony' ? GLASS.t : S.newWallT) * view.scale); ctx.globalAlpha = 0.5; ctx.lineCap = 'square';
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.globalAlpha = 1; ctx.lineCap = 'butt';
     const L = Math.hypot(cursor.x - drawing.x, cursor.y - drawing.y);
     label(c, `${L.toFixed(2)} м · ${angDeg(drawing, cursor)}°`, (a.x + b.x) / 2, (a.y + b.y) / 2 - 16);
   }
-  if ((tool === 'room' || tool === 'balcony') && roomStart && cursor) {
+  if (tool === 'room' && roomStart && cursor) {
     const a = toScreen(roomStart.x, roomStart.y), b = toScreen(cursor.x, cursor.y);
     ctx.strokeStyle = c.accent; ctx.lineWidth = Math.max(2, S.newWallT * view.scale); ctx.globalAlpha = 0.5;
     ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.globalAlpha = 1;
@@ -815,18 +808,21 @@ cv.addEventListener('pointerdown', (e) => {
   const { sx, sy } = evPoint(e), p = toWorld(sx, sy);
   shiftDown = e.shiftKey;
   if (e.button === 1 || e.button === 2) {
-    if (e.button === 2 && tool === 'wall' && drawing) { drawing = null; draw2D(); return; }
+    if (e.button === 2 && (tool === 'wall' || tool === 'balcony') && drawing) { finishChain(); return; }
     drag = { type: 'pan', sx, sy, ox: view.ox, oy: view.oy }; cv.setPointerCapture(e.pointerId); return;
   }
-  if (tool === 'wall') {
-    const q = snapPoint(p, { from: drawing });
-    if (!drawing) { drawing = { x: q.x, y: q.y, chainStart: { x: q.x, y: q.y } }; }
+  if (tool === 'wall' || tool === 'balcony') {
+    const q = snapPoint(p, { from: drawing }), glass = tool === 'balcony';
+    if (!drawing) { drawing = { x: q.x, y: q.y, chainStart: { x: q.x, y: q.y }, balcony: glass, pts: [{ x: q.x, y: q.y }] }; }
     else if (Math.hypot(q.x - drawing.x, q.y - drawing.y) > 0.04) {
       commit();
-      S.walls.push({ id: S.nextId++, ax: drawing.x, ay: drawing.y, bx: q.x, by: q.y, t: S.newWallT });
+      const w = { id: S.nextId++, ax: drawing.x, ay: drawing.y, bx: q.x, by: q.y, t: glass ? GLASS.t : S.newWallT };
+      if (glass) { w.mat = 'glass'; w.h = GLASS.h; }
+      S.walls.push(w);
       const closed = Math.hypot(q.x - drawing.chainStart.x, q.y - drawing.chainStart.y) < 1e-3;
-      drawing = closed ? null : { x: q.x, y: q.y, chainStart: drawing.chainStart };
+      drawing.pts.push({ x: q.x, y: q.y }); drawing.x = q.x; drawing.y = q.y;
       changed();
+      if (closed) { drawing.closed = true; finishChain(); }
     }
     draw2D(); return;
   }
@@ -840,7 +836,7 @@ cv.addEventListener('pointerdown', (e) => {
     if (!UL) { toast('Сначала загрузите подложку'); return; }
     commit(); drag = { type: 'ul', px: p.x, py: p.y, x: UL.x, y: UL.y }; cv.setPointerCapture(e.pointerId); return;
   }
-  if (tool === 'room' || tool === 'balcony') { const q = snapPoint(p); roomStart = { x: q.x, y: q.y }; cv.setPointerCapture(e.pointerId); return; }
+  if (tool === 'room') { const q = snapPoint(p); roomStart = { x: q.x, y: q.y }; cv.setPointerCapture(e.pointerId); return; }
   if (tool === 'column') {
     const q = snapPoint(p); commit();
     const c = { id: S.nextId++, x: q.x, y: q.y, w: 0.3, d: 0.3 }; S.columns.push(c); sel = { kind: 'column', id: c.id }; changed(); return;
@@ -912,8 +908,8 @@ cv.addEventListener('pointermove', (e) => {
     for (const x of others) { if (x.pos < o.pos) lo = Math.max(lo, x.pos + x.width / 2 + o.width / 2); else hi = Math.min(hi, x.pos - x.width / 2 - o.width / 2); }
     o.pos = clamp(rMove(pr.s), lo, hi); drag.moved = true; changed(); return;
   }
-  if (tool === 'wall') cursor = snapPoint(p, { from: drawing });
-  else if (tool === 'room' || tool === 'balcony') cursor = snapPoint(p);
+  if (tool === 'wall' || tool === 'balcony') cursor = snapPoint(p, { from: drawing });
+  else if (tool === 'room') cursor = snapPoint(p);
   else cursor = p;
   hoverOpening = isOpeningTool(tool) ? openingCandidate(p, tool) : null;
   if (tool === 'select') { const h = hitTest(p); cv.style.cursor = h ? (h.kind === 'end' || h.kind === 'wall' ? 'move' : 'pointer') : 'grab'; }
@@ -921,14 +917,12 @@ cv.addEventListener('pointermove', (e) => {
   draw2D();
 });
 cv.addEventListener('pointerup', (e) => {
-  if ((tool === 'room' || tool === 'balcony') && roomStart && cursor) {
+  if (tool === 'room' && roomStart && cursor) {
     const a = roomStart, b = snapPoint(toWorld(evPoint(e).sx, evPoint(e).sy));
     if (Math.abs(b.x - a.x) > 0.3 && Math.abs(b.y - a.y) > 0.3) {
       commit();
       const pts = [[a.x, a.y], [b.x, a.y], [b.x, b.y], [a.x, b.y]];
-      if (tool === 'room') {
-        for (let i = 0; i < 4; i++) { const p0 = pts[i], p1 = pts[(i + 1) % 4]; S.walls.push({ id: S.nextId++, ax: p0[0], ay: p0[1], bx: p1[0], by: p1[1], t: S.newWallT }); }
-      } else addBalcony(pts);
+      for (let i = 0; i < 4; i++) { const p0 = pts[i], p1 = pts[(i + 1) % 4]; S.walls.push({ id: S.nextId++, ax: p0[0], ay: p0[1], bx: p1[0], by: p1[1], t: S.newWallT }); }
       changed();
     }
     roomStart = null; draw2D();
@@ -939,7 +933,7 @@ cv.addEventListener('pointerup', (e) => {
 });
 cv.addEventListener('pointerleave', () => { if (!drag) { cursor = null; hoverOpening = null; draw2D(); } });
 cv.addEventListener('dblclick', (e) => {
-  if (tool === 'wall') { drawing = null; draw2D(); return; }
+  if (tool === 'wall' || tool === 'balcony') { finishChain(); return; }
   const p = toWorld(evPoint(e).sx, evPoint(e).sy);
   S.start = { x: p.x, y: p.y }; save();
   if (mode === 'walk') { camera.position.x = p.x; camera.position.z = p.y; collide(camera.position); }
@@ -953,7 +947,8 @@ cv.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 function setTool(t) {
-  tool = t; drawing = null; roomStart = null; hoverOpening = null; if (t !== 'scale') scaleLine = null;
+  if (drawing) finishChain();
+  tool = t; roomStart = null; hoverOpening = null; if (t !== 'scale') scaleLine = null;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   const hints = {
     select: 'Клик по стене выделяет её. Стену можно тянуть мышью в любую сторону, с Shift строго под углом, кратным 45°. Конец стены с Shift тоже встаёт под 45°. Соседние стены при этом не двигаются. Стрелки на клавиатуре двигают выделенное на 1 см, с Shift на 10 см. Концы стен тянутся за точки, пустое место двигает план.',
@@ -964,7 +959,7 @@ function setTool(t) {
     arch: 'Клик по стене ставит проём без двери шириной 0,9 м.',
     slide: 'Клик по стене ставит раздвижную стеклянную дверь шириной 2,4 м, например выход на веранду.',
     column: 'Клик ставит колонну 30 × 30 см. Размер меняется в полях сверху, колонну можно перетаскивать в режиме «Выбор».',
-    balcony: 'Протяните прямоугольник от наружной стены дома: получится балкон с парапетом 1 м, террасной доской и без потолка. Высоту парапета и пол можно поменять.',
+    balcony: 'Кликами ставьте точки стеклянного ограждения от стены дома и обратно к ней. Shift даёт углы по 45°. Двойной клик, Esc или правая кнопка заканчивают: внутри появится «Балкон» с террасной доской и без потолка. Высоту стекла и материал любой стены можно поменять сверху.',
     label: 'Клик ставит подпись комнаты. Текст меняется в поле сверху, подпись можно перетаскивать в режиме «Выбор».',
     scale: 'Кликните по двум концам размера, который знаете (например, по длине стены с подписью), и введите его длину в метрах.',
     ulmove: 'Тяните подложку мышью, чтобы совместить её с уже нарисованными стенами.',
@@ -991,6 +986,7 @@ function renderInspector() {
   } else if (sel && sel.kind === 'wall') {
     html += `<span class="pane-title">Стена</span><span class="chip">${wlen(s).toFixed(2)} м</span>`;
     html += numField('f-len', 'Длина', wlen(s)) + numField('f-t', 'Толщина', s.t, 0.01) + numField('f-wh', 'Высота', wallH(s));
+    html += `<label class="field" for="f-mat">Материал<select id="f-mat"><option value="">Стена</option><option value="glass"${s.mat === 'glass' ? ' selected' : ''}>Стекло</option></select></label>`;
     html += `<button id="f-del" class="warn">Удалить</button>`;
   } else if (sel && sel.kind === 'opening') {
     html += `<span class="pane-title">${OP_NAME[s.type]}</span>`;
@@ -1022,6 +1018,8 @@ function renderInspector() {
   if (sel && sel.kind === 'wall') {
     bind('f-t', v => { s.t = clamp(v, 0.05, 0.8); });
     bind('f-wh', v => { const h = clamp(v, 0.3, 6); s.h = Math.abs(h - S.wallHeight) < 1e-6 ? null : h; });
+    const fm = document.getElementById('f-mat');
+    if (fm) fm.addEventListener('change', () => { commit(); if (fm.value === 'glass') { s.mat = 'glass'; if (s.t > 0.12) s.t = GLASS.t; } else { delete s.mat; if (s.t < 0.08) s.t = S.newWallT; } changed(); });
     bind('f-len', v => { const d = wdir(s), L = clamp(v, 0.2, 100); s.bx = s.ax + d.x * L; s.by = s.ay + d.y * L; });
   }
   if (sel && sel.kind === 'opening') {
@@ -1105,7 +1103,7 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
   if (mode === 'walk' && MOVE_KEYS.has(e.code)) { keys.add(e.code); e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'Escape') { if (!modal.hidden) modal.hidden = true; geoModal.hidden = true; drawing = null; roomStart = null; draw2D(); return; }
+  if (e.key === 'Escape') { if (!modal.hidden) modal.hidden = true; geoModal.hidden = true; roomStart = null; finishChain(); return; }
   const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (ARROWS[e.code] && sel && mode !== 'walk') { e.preventDefault(); const st = e.shiftKey ? 0.1 : 0.01; nudgeSelected(ARROWS[e.code][0] * st, ARROWS[e.code][1] * st); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { if (sel) { e.preventDefault(); deleteSelected(); } return; }
@@ -1188,6 +1186,7 @@ const M = {
   frame: new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.5 }),
   sill: new THREE.MeshStandardMaterial({ color: 0xe9e9e6, roughness: 0.4 }),
   glass: new THREE.MeshPhysicalMaterial({ color: 0xbfe0f5, transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0, depthWrite: false, side: THREE.DoubleSide }),
+  glassWall: new THREE.MeshPhysicalMaterial({ color: 0xcfe8f3, transparent: true, opacity: 0.32, roughness: 0.04, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide }),
   handle: new THREE.MeshStandardMaterial({ color: 0xb8b8b8, metalness: 0.8, roughness: 0.3 }),
   building: new THREE.MeshStandardMaterial({ color: 0xc9c4bb, roughness: 0.95 }),
 };
@@ -1212,6 +1211,14 @@ function build3D() {
     const at = (s, off = 0) => ({ x: w.ax + d.x * s + n.x * off, z: w.ay + d.y * s + n.y * off });
     const piece = (s0, s1, y0, y1, depth = w.t, off = 0, mat = M.wall, sh = true) => { const c = at((s0 + s1) / 2, off); return box(c.x, c.z, y0, y1, s1 - s0, depth, ang, mat, sh); };
     for (const sp of wallSpans(w)) {
+      if (sp.kind === 'solid' && w.mat === 'glass') {
+        // стекло в тонком профиле: низ и верх из металла; у низкого ограждения сверху поручень
+        const rail = WH < 1.6, pt = rail ? 0.05 : 0.04;
+        piece(sp.s0, sp.s1, 0, 0.05, Math.max(0.05, w.t), 0, M.handle, false);
+        const g = piece(sp.s0, sp.s1, 0.05, WH - pt, 0.015, 0, M.glassWall, false); if (g) g.receiveShadow = false;
+        piece(sp.s0, sp.s1, WH - pt, WH, rail ? Math.max(0.06, w.t) : Math.max(0.04, w.t), 0, M.handle, false);
+        colliders.push({ a: at(sp.s0), b: at(sp.s1), h: Math.max(0.05, w.t / 2) }); continue;
+      }
       if (sp.kind === 'solid') { piece(sp.s0, sp.s1, 0, WH); colliders.push({ a: at(sp.s0), b: at(sp.s1), h: w.t / 2 }); continue; }
       const o = sp.o, wd = sp.s1 - sp.s0, fr = 0.05, fd = w.t + 0.02;
       if (PASSABLE.has(sp.kind)) {
