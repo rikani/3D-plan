@@ -79,6 +79,11 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
 .field select { font: inherit; font-size: 12px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 3px 4px; }
 .field input[type=checkbox] { width: auto; }
 .field input { width: 64px; font: inherit; font-family: var(--font-data); font-size: 12px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }
+#catalog { position: absolute; left: 8px; top: 8px; bottom: 8px; width: min(320px, calc(100% - 16px)); overflow: auto; background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; padding: 10px; z-index: 5; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+#catalog h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+#catalog .cat-items { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#catalog .cat-items button { text-align: left; display: grid; gap: 1px; padding: 5px 7px; }
+#catalog .cat-items small { font-family: var(--font-data); font-size: 10px; color: var(--muted); }
 .chip { font-family: var(--font-data); font-size: 12px; color: var(--ink); background: var(--accent-soft); border-radius: 4px; padding: 2px 6px; }
 .foot { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .foot .coords { font-family: var(--font-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -116,6 +121,7 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
     <button data-tool="column" id="t-column">Колонна <kbd>C</kbd></button>
     <button data-tool="stair" id="t-stair">Лестница <kbd>L</kbd></button>
     <button data-tool="label" id="t-label">Подпись <kbd>T</kbd></button>
+    <button id="t-furn" aria-haspopup="true">Мебель… <kbd>F</kbd></button>
   </div>
   <div class="sep"></div>
   <div class="group" aria-label="Подложка">
@@ -139,7 +145,9 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
   <section class="pane" aria-label="Чертёж">
     <div class="pane-head" id="levels-bar" aria-label="Этажи"></div>
     <div class="pane-head" id="inspector"></div>
-    <div class="stage"><canvas id="plan" tabindex="0" aria-label="Чертёж плана квартиры"></canvas></div>
+    <div class="stage"><canvas id="plan" tabindex="0" aria-label="Чертёж плана квартиры"></canvas>
+      <div id="catalog" hidden role="dialog" aria-label="Каталог мебели"></div>
+    </div>
     <div class="foot"><span id="hint"></span><span class="coords" id="coords"></span></div>
   </section>
   <section class="pane" aria-label="3D-модель">
@@ -271,9 +279,9 @@ function loadState() {
 function validState(s) { return s && ((Array.isArray(s.walls) && Array.isArray(s.openings)) || (Array.isArray(s.levels) && s.levels.length && Array.isArray(s.levels[0].walls))); }
 // Этажи: S.levels[i] = { walls, openings, columns, labels, stairs, wallHeight }. S.walls и прочие поля — это поля
 // текущего этажа S.cur (неперечисляемые свойства-ссылки), поэтому весь редактор работает с текущим этажом как раньше.
-const LEVEL_KEYS = ['walls', 'openings', 'columns', 'labels', 'stairs', 'wallHeight'];
+const LEVEL_KEYS = ['walls', 'openings', 'columns', 'labels', 'stairs', 'items', 'wallHeight'];
 function normLevel(l, wh) {
-  for (const k of ['walls', 'openings', 'columns', 'labels', 'stairs']) l[k] = Array.isArray(l[k]) ? l[k] : [];
+  for (const k of ['walls', 'openings', 'columns', 'labels', 'stairs', 'items']) l[k] = Array.isArray(l[k]) ? l[k] : [];
   l.wallHeight = +l.wallHeight || wh || 2.7; return l;
 }
 function normalize(s) {
@@ -286,7 +294,7 @@ function normalize(s) {
   for (const k of LEVEL_KEYS) Object.defineProperty(s, k, { get() { return s.levels[s.cur][k]; }, set(v) { s.levels[s.cur][k] = v; }, enumerable: false, configurable: true });
   s.newWallT = +s.newWallT || 0.15;
   s.geo = Object.assign({ on: true, lat: 55.7539, lon: 37.6208, tz: 3, north: 0, floor: 1, floorH: 3.0, dz: 0, osm: false, nb: {}, date: new Date().toISOString().slice(0, 10), hour: 13 }, s.geo || {});
-  s.nextId = Math.max(+s.nextId || 1, ...s.levels.flatMap(l => [...l.walls, ...l.openings, ...l.columns, ...l.labels, ...l.stairs]).map(o => o.id + 1));
+  s.nextId = Math.max(+s.nextId || 1, ...s.levels.flatMap(l => [...l.walls, ...l.openings, ...l.columns, ...l.labels, ...l.stairs, ...l.items]).map(o => o.id + 1));
   return s;
 }
 let S = normalize(loadState() || samplePlan());
@@ -309,7 +317,7 @@ const wallById = (id) => S.walls.find(w => w.id === id);
 const wallH = (w) => (w && w.h > 0 ? w.h : S.wallHeight);
 function selObj() {
   if (!sel) return null;
-  const list = { wall: S.walls, opening: S.openings, column: S.columns, label: S.labels, stair: S.stairs }[sel.kind];
+  const list = { wall: S.walls, opening: S.openings, column: S.columns, label: S.labels, stair: S.stairs, item: S.items }[sel.kind];
   return list ? list.find(o => o.id === sel.id) || null : null;
 }
 const wlen = (w) => Math.hypot(w.bx - w.ax, w.by - w.ay);
@@ -564,6 +572,217 @@ function snapPoint(p, { from = null, exclude = null } = {}) {
 // угол отрезка в градусах для подписи
 const angDeg = (a, b) => { let d = Math.round(-Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI); if (d < 0) d += 360; return d % 360; };
 
+/* ---------- Мебель, кухня, сантехника ---------- */
+// Предмет: { kind, x, y (центр), w (ширина), d (глубина), h (высота), rot (° по часовой на чертеже) }.
+// Перед предмета смотрит в +y своей системы (на чертеже «вниз» при rot = 0), спинка — в −y; у стены спинка к стене.
+const CATALOG = {
+  sofa:     { cat: 'Гостиная', name: 'Диван', w: 2.2, d: 0.95, h: 0.85 },
+  sofaS:    { cat: 'Гостиная', name: 'Диван 2-местный', w: 1.6, d: 0.9, h: 0.85 },
+  armchair: { cat: 'Гостиная', name: 'Кресло', w: 0.85, d: 0.85, h: 0.85 },
+  coffee:   { cat: 'Гостиная', name: 'Журнальный стол', w: 1.1, d: 0.6, h: 0.42, free: true },
+  tvstand:  { cat: 'Гостиная', name: 'ТВ-тумба с ТВ', w: 1.8, d: 0.4, h: 0.5 },
+  shelf:    { cat: 'Гостиная', name: 'Стеллаж', w: 0.8, d: 0.35, h: 2.0 },
+  rug:      { cat: 'Гостиная', name: 'Ковёр', w: 2.0, d: 1.4, h: 0.01, free: true, flat: true },
+  plant:    { cat: 'Гостиная', name: 'Растение', w: 0.45, d: 0.45, h: 1.2, free: true },
+  dining:   { cat: 'Столовая и кабинет', name: 'Обеденный стол', w: 1.6, d: 0.9, h: 0.75, free: true },
+  round:    { cat: 'Столовая и кабинет', name: 'Стол круглый', w: 1.0, d: 1.0, h: 0.75, free: true },
+  chair:    { cat: 'Столовая и кабинет', name: 'Стул', w: 0.45, d: 0.5, h: 0.9, free: true },
+  desk:     { cat: 'Столовая и кабинет', name: 'Рабочий стол', w: 1.2, d: 0.6, h: 0.75 },
+  bed2:     { cat: 'Спальня', name: 'Кровать 160×200', w: 1.6, d: 2.0, h: 0.5 },
+  bed180:   { cat: 'Спальня', name: 'Кровать 180×200', w: 1.8, d: 2.0, h: 0.5 },
+  bed1:     { cat: 'Спальня', name: 'Кровать 90×200', w: 0.9, d: 2.0, h: 0.5 },
+  night:    { cat: 'Спальня', name: 'Тумбочка', w: 0.45, d: 0.4, h: 0.5 },
+  wardrobe: { cat: 'Спальня', name: 'Шкаф', w: 1.2, d: 0.6, h: 2.2 },
+  dresser:  { cat: 'Спальня', name: 'Комод', w: 1.0, d: 0.5, h: 0.85 },
+  kbase:    { cat: 'Кухня', name: 'Нижний модуль', w: 0.6, d: 0.6, h: 0.9 },
+  ksink:    { cat: 'Кухня', name: 'Модуль с мойкой', w: 0.8, d: 0.6, h: 0.9 },
+  stove:    { cat: 'Кухня', name: 'Плита с духовкой', w: 0.6, d: 0.6, h: 0.9 },
+  dish:     { cat: 'Кухня', name: 'Посудомойка', w: 0.6, d: 0.6, h: 0.9 },
+  fridge:   { cat: 'Кухня', name: 'Холодильник', w: 0.6, d: 0.65, h: 2.0 },
+  kwall:    { cat: 'Кухня', name: 'Верхний шкаф', w: 0.6, d: 0.35, h: 0.7, y0: 1.45 },
+  hood:     { cat: 'Кухня', name: 'Вытяжка', w: 0.6, d: 0.5, h: 0.5, y0: 1.6 },
+  island:   { cat: 'Кухня', name: 'Остров', w: 1.6, d: 0.9, h: 0.9, free: true },
+  toilet:   { cat: 'Санузел', name: 'Унитаз', w: 0.38, d: 0.68, h: 0.8 },
+  basin:    { cat: 'Санузел', name: 'Раковина с тумбой', w: 0.6, d: 0.46, h: 0.85 },
+  bath:     { cat: 'Санузел', name: 'Ванна', w: 1.7, d: 0.75, h: 0.58 },
+  shower:   { cat: 'Санузел', name: 'Душевая 90×90', w: 0.9, d: 0.9, h: 2.0 },
+  washer:   { cat: 'Санузел', name: 'Стиральная машина', w: 0.6, d: 0.6, h: 0.85 },
+  bidet:    { cat: 'Санузел', name: 'Биде', w: 0.38, d: 0.55, h: 0.4 },
+};
+let pendingKind = null, altDown = false;
+function makeItem(kind, x, y, temp) {
+  const K = CATALOG[kind];
+  return { id: temp ? -1 : S.nextId++, kind, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, w: K.w, d: K.d, h: K.h, rot: 0 };
+}
+function itemAxes(it) { const a = it.rot * Math.PI / 180; return { u: { x: Math.cos(a), y: Math.sin(a) }, v: { x: -Math.sin(a), y: Math.cos(a) } }; }
+function inItem(it, x, y, tol = 0) {
+  const { u, v } = itemAxes(it), rx = x - it.x, ry = y - it.y;
+  return Math.abs(rx * u.x + ry * u.y) <= it.w / 2 + tol && Math.abs(rx * v.x + ry * v.y) <= it.d / 2 + tol;
+}
+// Прилипание к ближайшей стене: спинка к внутренней поверхности стены, предмет развёрнут вдоль неё
+function snapItem(it, turn) {
+  const K = CATALOG[it.kind]; if (!K || K.free) return;
+  let best = null, bd = Infinity;
+  for (const w of S.walls) {
+    const pr = proj(w, it); if (pr.s < -0.1 || pr.s > pr.L + 0.1) continue;
+    const gap = pr.dist - w.t / 2;
+    if (gap < it.d / 2 + 0.35 && gap < bd) { bd = gap; best = { w, pr }; }
+  }
+  if (!best) return;
+  const { w, pr } = best, d = wdir(w);
+  let n = { x: -d.y, y: d.x };
+  const fx = w.ax + d.x * pr.sc, fy = w.ay + d.y * pr.sc;
+  if ((it.x - fx) * n.x + (it.y - fy) * n.y < 0) n = { x: -n.x, y: -n.y };
+  // перед предмета (+v) смотрит от стены: v = n  →  rot = atan2(-n.x, n.y)
+  const rot = ((Math.round(Math.atan2(-n.x, n.y) * 180 / Math.PI) % 360) + 360) % 360;
+  it.rot = rot;
+  const off = w.t / 2 + it.d / 2 + 0.005, s0 = clamp(pr.s, it.w / 2 - w.t / 2, pr.L - it.w / 2 + w.t / 2);
+  it.x = Math.round((w.ax + d.x * s0 + n.x * off) * 1000) / 1000; it.y = Math.round((w.ay + d.y * s0 + n.y * off) * 1000) / 1000;
+}
+function rotateItem(deg) { const o = selObj(); if (!o || sel.kind !== 'item') return; commit(); o.rot = ((o.rot + deg) % 360 + 360) % 360; changed(); }
+function toggleCatalog(force) {
+  const el = $('#catalog'), show = force != null ? force : el.hidden;
+  if (show && !el.dataset.built) {
+    const cats = {};
+    for (const [k, K] of Object.entries(CATALOG)) (cats[K.cat] = cats[K.cat] || []).push([k, K]);
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>Каталог</b><button id="cat-close" aria-label="Закрыть">×</button></div>` +
+      Object.entries(cats).map(([c, list]) => `<h3>${c}</h3><div class="cat-items">${list.map(([k, K]) => `<button data-kind="${k}">${K.name}<small>${Math.round(K.w * 100)}×${Math.round(K.d * 100)}×${Math.round(K.h * 100)} см</small></button>`).join('')}</div>`).join('');
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'cat-close') { el.hidden = true; return; }
+      if (b.dataset.kind) { pendingKind = b.dataset.kind; el.hidden = true; setTool('item'); toast(`${CATALOG[pendingKind].name}: кликните на чертеже, куда поставить`); }
+    });
+    el.dataset.built = '1';
+  }
+  el.hidden = !show;
+}
+$('#t-furn').addEventListener('click', () => toggleCatalog());
+// 2D-значки в метрах в системе предмета
+function drawItem(c, it, selected) {
+  const sp = toScreen(it.x, it.y), K = CATALOG[it.kind] || {}, w = it.w, d = it.d, hw = w / 2, hd = d / 2;
+  ctx.save(); ctx.translate(sp.x, sp.y); ctx.rotate(it.rot * Math.PI / 180); ctx.scale(view.scale, view.scale);
+  const lw = 1 / view.scale; ctx.lineWidth = (selected ? 2 : 1) * lw; ctx.strokeStyle = selected ? c.accent : c.ink; ctx.fillStyle = c.sheet;
+  const R = (x, y, ww, hh, fill = true) => { ctx.beginPath(); ctx.rect(x, y, ww, hh); if (fill) ctx.fill(); ctx.stroke(); };
+  const E = (x, y, rx, ry, fill = true) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); if (fill) ctx.fill(); ctx.stroke(); };
+  const Ln = (x0, y0, x1, y1) => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); };
+  if (K.y0) ctx.setLineDash([4 * lw, 3 * lw]);
+  if (it.kind === 'round' || it.kind === 'plant') E(0, 0, hw, hd); else if (it.kind !== 'rug') R(-hw, -hd, w, d);
+  ctx.lineWidth = 0.8 * lw;
+  switch (it.kind) {
+    case 'sofa': case 'sofaS': case 'armchair': R(-hw, -hd, w, 0.2); R(-hw, -hd + 0.2, 0.18, d - 0.2); R(hw - 0.18, -hd + 0.2, 0.18, d - 0.2); break;
+    case 'bed2': case 'bed180': case 'bed1': {
+      R(-hw, -hd, w, 0.06); const n = w >= 1.2 ? 2 : 1, pw = (w - 0.15) / n - 0.05;
+      for (let i = 0; i < n; i++) R(-hw + 0.075 + i * (pw + 0.05) + 0.025, -hd + 0.12, pw, 0.35);
+      Ln(-hw, -hd + 0.65, hw, -hd + 0.65); break; }
+    case 'tvstand': R(-w * 0.35, -hd + 0.05, w * 0.7, 0.05); break;
+    case 'shelf': case 'wardrobe': case 'dresser': case 'night': Ln(-hw, hd, hw, -hd); break;
+    case 'rug': ctx.setLineDash([3 * lw, 3 * lw]); R(-hw, -hd, w, d, false); ctx.setLineDash([]); break;
+    case 'plant': E(0, 0, hw * 0.5, hd * 0.5, false); break;
+    case 'chair': Ln(-hw, -hd + 0.06, hw, -hd + 0.06); break;
+    case 'ksink': R(-w * 0.35, -0.15, w * 0.7, 0.3); E(0, -0.22, 0.03, 0.03); break;
+    case 'stove': for (const [x, y] of [[-0.14, -0.13], [0.14, -0.13], [-0.14, 0.13], [0.14, 0.13]]) E(x * w / 0.6, y, 0.08, 0.08, false); break;
+    case 'dish': R(-hw + 0.04, hd - 0.06, w - 0.08, 0.03, false); break;
+    case 'fridge': Ln(-hw, -hd, hw, hd); Ln(-hw, hd, hw, -hd); break;
+    case 'kwall': case 'hood': Ln(-hw, -hd, hw, hd); break;
+    case 'toilet': R(-0.18, -hd, 0.36, 0.18); E(0, -hd + 0.18 + (d - 0.18) / 2, 0.18, (d - 0.18) / 2); break;
+    case 'bidet': E(0, 0.03, 0.17, hd - 0.05); break;
+    case 'basin': E(0, 0.02, w * 0.33, d * 0.3); break;
+    case 'bath': { ctx.beginPath(); ctx.roundRect(-hw + 0.07, -hd + 0.07, w - 0.14, d - 0.14, Math.min(0.25, d / 3)); ctx.stroke(); E(-hw + 0.2, 0, 0.03, 0.03); break; }
+    case 'shower': Ln(-hw, -hd, hw, hd); Ln(-hw, hd, hw, -hd); E(0, 0, 0.05, 0.05); break;
+    case 'washer': E(0, 0.04, Math.min(hw, hd) * 0.6, Math.min(hw, hd) * 0.6, false); break;
+  }
+  ctx.setLineDash([]); ctx.restore();
+  if (selected || (w * view.scale > 70 && d * view.scale > 26 && !['rug'].includes(it.kind) && view.scale >= 45 && !S.labels.some(l => inItem(it, l.x, l.y, 0.15)))) {
+    ctx.font = `10px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = selected ? c.accent : c.muted;
+    ctx.fillText(selected ? `${K.name} ${Math.round(w * 100)}×${Math.round(d * 100)}` : K.name, sp.x, sp.y);
+  }
+}
+// 3D: простые модели из ящиков и цилиндров
+const FM = {
+  fabric: new THREE.MeshStandardMaterial({ color: 0x8696a6, roughness: 0.95 }),
+  fabric2: new THREE.MeshStandardMaterial({ color: 0x9aa7b4, roughness: 0.95 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0xa57c52, roughness: 0.6 }),
+  cab: new THREE.MeshStandardMaterial({ color: 0xeeebe4, roughness: 0.55 }),
+  front: new THREE.MeshStandardMaterial({ color: 0xe2ddd3, roughness: 0.45 }),
+  counter: new THREE.MeshStandardMaterial({ color: 0x5f5a55, roughness: 0.35 }),
+  white: new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.15 }),
+  metal: new THREE.MeshStandardMaterial({ color: 0xc3c6c9, roughness: 0.25, metalness: 0.85 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.3 }),
+  mattress: new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.9 }),
+  blanket: new THREE.MeshStandardMaterial({ color: 0x9db0c4, roughness: 0.95 }),
+  rug: new THREE.MeshStandardMaterial({ color: 0xc8b597, roughness: 1 }),
+  leaf: new THREE.MeshStandardMaterial({ color: 0x4f7d3f, roughness: 0.8 }),
+  pot: new THREE.MeshStandardMaterial({ color: 0xb0643a, roughness: 0.8 }),
+  water: new THREE.MeshStandardMaterial({ color: 0xd8e6ee, roughness: 0.1 }),
+};
+function buildItem(it, parent) {
+  const g = new THREE.Group(), w = it.w, d = it.d, h = it.h, hw = w / 2, hd = d / 2, K = CATALOG[it.kind] || {}, y0 = K.y0 || 0;
+  const B = (x0, x1, a0, a1, z0, z1, mat, sh = true) => { if (x1 - x0 < 0.002 || a1 - a0 < 0.002 || z1 - z0 < 0.002) return; const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, a1 - a0, z1 - z0), mat); m.position.set((x0 + x1) / 2, (a0 + a1) / 2, (z0 + z1) / 2); m.castShadow = sh; m.receiveShadow = true; g.add(m); return m; };
+  const C = (x, z, rx, a0, a1, mat, rz = rx, seg = 24) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, a1 - a0, seg), mat); m.scale.set(rx, 1, rz); m.position.set(x, (a0 + a1) / 2, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+  const legs = (top, inset = 0.04, r = 0.02, mat = FM.wood) => { for (const sx of [-1, 1]) for (const sz of [-1, 1]) B(sx * (hw - inset) - r, sx * (hw - inset) + r, 0, top, sz * (hd - inset) - r, sz * (hd - inset) + r, mat); };
+  const base = (top = h) => { B(-hw + 0.02, hw - 0.02, 0, 0.1, -hd, hd - 0.06, FM.dark, false); B(-hw, hw, 0.1, top - 0.04, -hd, hd - 0.02, FM.front); B(-hw, hw, top - 0.04, top, -hd, hd, FM.counter); };
+  switch (it.kind) {
+    case 'sofa': case 'sofaS': case 'armchair': {
+      const arm = 0.18, seat = 0.44, f = it.kind === 'armchair' ? FM.fabric2 : FM.fabric;
+      B(-hw, hw, 0.08, seat - 0.1, -hd, hd, f); B(-hw + arm, hw - arm, seat - 0.1, seat, -hd + 0.2, hd, FM.fabric2);
+      B(-hw, hw, 0.08, h, -hd, -hd + 0.2, f); B(-hw, -hw + arm, 0.08, 0.64, -hd, hd, f); B(hw - arm, hw, 0.08, 0.64, -hd, hd, f);
+      legs(0.08, 0.06, 0.02, FM.dark); break; }
+    case 'coffee': case 'dining': case 'desk': B(-hw, hw, h - 0.04, h, -hd, hd, FM.wood); legs(h - 0.04, 0.05, 0.022, it.kind === 'coffee' ? FM.wood : FM.dark); break;
+    case 'round': C(0, 0, hw, h - 0.04, h, FM.wood, hd, 40); C(0, 0, 0.05, 0.02, h - 0.04, FM.dark); C(0, 0, Math.min(hw, hd) * 0.45, 0, 0.02, FM.dark); break;
+    case 'chair': B(-hw, hw, 0.43, 0.47, -hd, hd, FM.wood); B(-hw, hw, 0.47, h, -hd, -hd + 0.04, FM.wood); legs(0.43, 0.03, 0.015, FM.wood); break;
+    case 'tvstand': { B(-hw, hw, 0.05, h, -hd, hd, FM.wood); B(-hw + 0.03, hw - 0.03, 0, 0.05, -hd + 0.03, hd - 0.03, FM.dark, false);
+      const tw = Math.min(w * 0.8, 1.45), th = tw * 9 / 16; B(-tw / 2, tw / 2, h + 0.08, h + 0.08 + th, -hd + 0.06, -hd + 0.1, FM.dark); B(-0.12, 0.12, h, h + 0.02, -hd + 0.03, -hd + 0.2, FM.dark); B(-0.03, 0.03, h, h + 0.1, -hd + 0.07, -hd + 0.1, FM.dark); break; }
+    case 'shelf': { B(-hw, hw, 0, h, -hd, -hd + 0.02, FM.wood); for (const x of [-hw, hw - 0.02]) B(x, x + 0.02, 0, h, -hd, hd, FM.wood);
+      const n = Math.max(2, Math.round(h / 0.38)); for (let i = 0; i <= n; i++) B(-hw, hw, i * (h - 0.02) / n, i * (h - 0.02) / n + 0.02, -hd, hd, FM.wood); break; }
+    case 'rug': B(-hw, hw, 0.003, Math.max(0.006, h), -hd, hd, FM.rug, false); break;
+    case 'plant': { const r = Math.min(hw, hd); C(0, 0, r * 0.55, 0, 0.35, FM.pot, r * 0.55); const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), FM.leaf); m.scale.set(r, (h - 0.35) / 2, r); m.position.set(0, 0.35 + (h - 0.35) / 2, 0); m.castShadow = true; g.add(m); break; }
+    case 'bed2': case 'bed180': case 'bed1': {
+      B(-hw, hw, 0.08, 0.3, -hd, hd, FM.wood); legs(0.08, 0.05, 0.025, FM.wood);
+      B(-hw + 0.02, hw - 0.02, 0.3, h, -hd + 0.06, hd - 0.02, FM.mattress); B(-hw, hw, 0.08, 1.0, -hd, -hd + 0.06, FM.wood);
+      const n = w >= 1.2 ? 2 : 1, pw = (w - 0.15) / n - 0.05;
+      for (let i = 0; i < n; i++) { const x0 = -hw + 0.1 + i * (pw + 0.05); B(x0, x0 + pw, h, h + 0.12, -hd + 0.12, -hd + 0.47, FM.white); }
+      B(-hw + 0.01, hw - 0.01, h, h + 0.04, -hd + 0.65, hd - 0.01, FM.blanket); B(-hw + 0.01, -hw + 0.03, 0.32, h + 0.04, -hd + 0.65, hd, FM.blanket); B(hw - 0.03, hw - 0.01, 0.32, h + 0.04, -hd + 0.65, hd, FM.blanket); break; }
+    case 'night': case 'dresser': { B(-hw, hw, 0.06, h, -hd, hd - 0.02, FM.cab); legs(0.06, 0.04, 0.015, FM.dark);
+      const n = it.kind === 'night' ? 2 : 4; for (let i = 1; i < n; i++) B(-hw + 0.02, hw - 0.02, 0.06 + i * (h - 0.06) / n - 0.004, 0.06 + i * (h - 0.06) / n + 0.004, hd - 0.02, hd - 0.005, FM.dark, false);
+      for (let i = 0; i < n; i++) B(-0.06, 0.06, 0.06 + (i + 0.5) * (h - 0.06) / n - 0.01, 0.06 + (i + 0.5) * (h - 0.06) / n + 0.01, hd - 0.02, hd + 0.01, FM.metal, false); break; }
+    case 'wardrobe': { B(-hw, hw, 0, h, -hd, hd - 0.02, FM.cab); const n = Math.max(1, Math.round(w / 0.5));
+      for (let i = 1; i < n; i++) B(-hw + i * w / n - 0.003, -hw + i * w / n + 0.003, 0.02, h - 0.02, hd - 0.02, hd - 0.005, FM.dark, false);
+      for (let i = 0; i < n; i++) { const x = -hw + (i + (i % 2 ? 0.12 : 0.88)) * w / n; B(x - 0.01, x + 0.01, h * 0.42, h * 0.58, hd - 0.02, hd + 0.01, FM.metal, false); } break; }
+    case 'kbase': case 'island': base(); B(-hw + 0.02, hw - 0.02, h - 0.2, h - 0.19, hd - 0.02, hd - 0.012, FM.dark, false); B(-0.08, 0.08, h - 0.13, h - 0.11, hd - 0.02, hd + 0.01, FM.metal, false); break;
+    case 'dish': base(); B(-hw + 0.03, hw - 0.03, h - 0.12, h - 0.09, hd - 0.02, hd + 0.005, FM.metal, false); break;
+    case 'ksink': { base(); B(-w * 0.35, w * 0.35, h - 0.003, h + 0.002, -0.17, 0.17, FM.metal, false); B(-w * 0.32, w * 0.32, h - 0.004, h + 0.003, -0.15, 0.15, FM.dark, false);
+      C(0, -0.24, 0.02, h, h + 0.3, FM.metal); B(-0.015, 0.015, h + 0.27, h + 0.3, -0.24, -0.1, FM.metal); break; }
+    case 'stove': { B(-hw + 0.02, hw - 0.02, 0, 0.1, -hd, hd - 0.06, FM.dark, false); B(-hw, hw, 0.1, h - 0.04, -hd, hd - 0.02, FM.metal); B(-hw + 0.04, hw - 0.04, 0.2, h - 0.18, hd - 0.02, hd - 0.01, FM.dark, false);
+      B(-hw, hw, h - 0.04, h, -hd, hd, FM.dark); for (const [x, z] of [[-0.14, -0.13], [0.14, -0.13], [-0.14, 0.13], [0.14, 0.13]]) C(x * w / 0.6, z, 0.08, h, h + 0.004, FM.counter); break; }
+    case 'fridge': B(-hw, hw, 0.02, h, -hd, hd - 0.02, FM.white); B(-hw + 0.005, hw - 0.005, h * 0.62 - 0.004, h * 0.62 + 0.004, hd - 0.02, hd - 0.012, FM.counter, false);
+      B(hw - 0.07, hw - 0.05, h * 0.67, h * 0.9, hd - 0.02, hd + 0.02, FM.metal, false); B(hw - 0.07, hw - 0.05, h * 0.35, h * 0.57, hd - 0.02, hd + 0.02, FM.metal, false); break;
+    case 'kwall': B(-hw, hw, 0, h, -hd, hd - 0.02, FM.front); B(-0.06, 0.06, 0.04, 0.06, hd - 0.02, hd + 0.01, FM.metal, false); break;
+    case 'hood': B(-hw, hw, 0, 0.08, -hd, hd, FM.metal); B(-0.14, 0.14, 0.08, h, -hd, -hd + 0.25, FM.metal); break;
+    case 'toilet': { B(-0.18, 0.18, 0.38, 0.8, -hd, -hd + 0.17, FM.white); const bl = d - 0.2;
+      C(0, -hd + 0.2 + bl / 2, 0.13, 0, 0.3, FM.white, bl / 2 * 0.7); C(0, -hd + 0.2 + bl / 2, 0.18, 0.3, 0.4, FM.white, bl / 2); C(0, -hd + 0.2 + bl / 2, 0.14, 0.395, 0.401, FM.water, bl / 2 * 0.78); B(-0.07, 0.07, 0.4, 0.44, -hd + 0.15, -hd + 0.22, FM.white); break; }
+    case 'bidet': C(0, 0.03, 0.15, 0, 0.32, FM.white, hd * 0.75); C(0, 0.03, 0.18, 0.32, h, FM.white, hd - 0.04); C(0, 0.03, 0.14, h - 0.005, h + 0.001, FM.water, hd - 0.09); break;
+    case 'basin': { B(-hw + 0.01, hw - 0.01, 0.15, h - 0.04, -hd, hd - 0.03, FM.wood); B(-hw, hw, h - 0.04, h, -hd, hd, FM.white);
+      C(0, 0.02, w * 0.3, h - 0.035, h + 0.002, FM.water, d * 0.27); C(0, -hd + 0.06, 0.02, h, h + 0.2, FM.metal); B(-0.012, 0.012, h + 0.17, h + 0.2, -hd + 0.06, -hd + 0.16, FM.metal); break; }
+    case 'bath': { const t = 0.07; B(-hw, hw, 0, h, -hd, -hd + t, FM.white); B(-hw, hw, 0, h, hd - t, hd, FM.white); B(-hw, -hw + t, 0, h, -hd, hd, FM.white); B(hw - t, hw, 0, h, -hd, hd, FM.white);
+      B(-hw + t, hw - t, 0, 0.12, -hd + t, hd - t, FM.white); C(-hw + 0.04, -hd + 0.04, 0.018, h, h + 0.22, FM.metal); break; }
+    case 'shower': { B(-hw, hw, 0, 0.05, -hd, hd, FM.white); const gs = new THREE.Mesh(new THREE.BoxGeometry(w, h - 0.05, 0.01), M.glass); gs.position.set(0, 0.05 + (h - 0.05) / 2, hd - 0.005); g.add(gs);
+      const gs2 = new THREE.Mesh(new THREE.BoxGeometry(0.01, h - 0.05, d), M.glass); gs2.position.set(hw - 0.005, 0.05 + (h - 0.05) / 2, 0); g.add(gs2);
+      B(-hw + 0.04, -hw + 0.06, 0.05, h, -hd + 0.02, -hd + 0.04, FM.metal, false); C(-hw + 0.25, -hd + 0.15, 0.1, h - 0.1, h - 0.08, FM.metal); B(-hw + 0.24, -hw + 0.26, h - 0.08, h, -hd, -hd + 0.15, FM.metal, false); break; }
+    case 'washer': { B(-hw, hw, 0.02, h, -hd, hd - 0.02, FM.white); const r = Math.min(hw, hd) * 0.6;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.03, 32), FM.dark); m.rotation.x = Math.PI / 2; m.position.set(0, h * 0.45, hd - 0.01); g.add(m);
+      const m2 = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.75, r * 0.75, 0.035, 32), FM.water); m2.rotation.x = Math.PI / 2; m2.position.set(0, h * 0.45, hd - 0.005); g.add(m2);
+      B(-hw + 0.03, hw - 0.03, h - 0.1, h - 0.03, hd - 0.02, hd - 0.01, FM.counter, false); break; }
+    default: B(-hw, hw, 0, h, -hd, hd, FM.cab);
+  }
+  g.position.set(it.x, y0, it.y); g.rotation.y = -it.rot * Math.PI / 180;
+  parent.add(g);
+  // столкновения в прогулке: всё, что выше 30 см и стоит на полу
+  if (!K.flat && !K.y0 && h > 0.3) {
+    const { u, v } = itemAxes(it), long = w >= d, half = (long ? w : d) / 2 - Math.min(w, d) / 2, ax = long ? u : v;
+    colliders.push({ a: { x: it.x - ax.x * half, z: it.y - ax.y * half }, b: { x: it.x + ax.x * half, z: it.y + ax.y * half }, h: Math.min(w, d) / 2 });
+  }
+}
+
 /* ---------- Лестница ---------- */
 // Прямой марш: центр (x, y), ширина w, длина l, ang — направление подъёма (0 → +x, 90 → +y). Лестница стоит на этаже
 // и ведёт на этаж выше; подъём равен высоте потолка этажа плюс перекрытие.
@@ -692,6 +911,7 @@ function hitTest(p) {
   const tol = 8 / view.scale;
   for (const l of S.labels) { const sp = toScreen(l.x, l.y), q = toScreen(p.x, p.y); if (Math.abs(sp.x - q.x) < Math.max(24, l.text.length * 4.5) && Math.abs(sp.y - q.y) < 10) return { kind: 'label', o: l }; }
   for (const c of S.columns) if (Math.abs(p.x - c.x) <= c.w / 2 + tol && Math.abs(p.y - c.y) <= c.d / 2 + tol) return { kind: 'column', o: c };
+  for (let i = S.items.length - 1; i >= 0; i--) { const it = S.items[i]; if (inItem(it, p.x, p.y, tol * 0.5)) return { kind: 'item', o: it }; }
   for (const st of S.stairs) if (inStair(st, p.x, p.y, tol)) return { kind: 'stair', o: st };
   for (const o of S.openings) {
     const w = wallById(o.wallId), pr = proj(w, p);
@@ -819,8 +1039,9 @@ function draw2D() {
     const selected = sel && sel.kind === 'column' && sel.id === col.id, a = toScreen(col.x - col.w / 2, col.y - col.d / 2);
     ctx.fillStyle = selected ? c.accent : c.wall; ctx.fillRect(a.x, a.y, col.w * view.scale, col.d * view.scale);
   }
-  // лестницы
+  // лестницы и мебель
   for (const st of S.stairs) drawStair(c, st, false, sel && sel.kind === 'stair' && sel.id === st.id);
+  for (const it of S.items) drawItem(c, it, sel && sel.kind === 'item' && sel.id === it.id);
   // площади комнат без подписи
   ctx.font = `11px ${c.data}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = c.muted;
   for (const r of ROOMS) if (!r.label) { const q = toScreen(r.cx, r.cy); ctx.fillText(r.area.toFixed(1) + ' м²', q.x, q.y); }
@@ -867,6 +1088,10 @@ function draw2D() {
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.globalAlpha = 1; ctx.lineCap = 'butt';
     const L = Math.hypot(cursor.x - drawing.x, cursor.y - drawing.y);
     label(c, `${L.toFixed(2)} м · ${angDeg(drawing, cursor)}°`, (a.x + b.x) / 2, (a.y + b.y) / 2 - 16);
+  }
+  if (tool === 'item' && pendingKind && cursor) {
+    const it = makeItem(pendingKind, cursor.x, cursor.y, true); if (!altDown) snapItem(it, true);
+    ctx.globalAlpha = 0.7; drawItem(c, it, true); ctx.globalAlpha = 1;
   }
   if (tool === 'stair' && roomStart && cursor) {
     const st = stairFromDrag(roomStart, cursor); drawStair(c, st, true);
@@ -977,6 +1202,10 @@ cv.addEventListener('pointerdown', (e) => {
     commit(); drag = { type: 'ul', px: p.x, py: p.y, x: UL.x, y: UL.y }; cv.setPointerCapture(e.pointerId); return;
   }
   if (tool === 'room' || tool === 'stair') { const q = snapPoint(p); roomStart = { x: q.x, y: q.y }; cv.setPointerCapture(e.pointerId); return; }
+  if (tool === 'item' && pendingKind) {
+    commit(); const it = makeItem(pendingKind, p.x, p.y); if (!e.altKey) snapItem(it, true);
+    S.items.push(it); sel = { kind: 'item', id: it.id }; setTool('select'); changed(); return;
+  }
   if (tool === 'column') {
     const q = snapPoint(p); commit();
     const c = { id: S.nextId++, x: q.x, y: q.y, w: 0.3, d: 0.3 }; S.columns.push(c); sel = { kind: 'column', id: c.id }; changed(); return;
@@ -1003,7 +1232,7 @@ cv.addEventListener('pointerdown', (e) => {
   // select
   const hit = hitTest(p);
   if (hit && hit.kind === 'end') { commit(); drag = { type: 'end', group: hit.group, moved: false }; sel = null; cv.setPointerCapture(e.pointerId); renderInspector(); return; }
-  if (hit && (hit.kind === 'column' || hit.kind === 'label' || hit.kind === 'stair')) { commit(); sel = { kind: hit.kind, id: hit.o.id }; drag = { type: 'move', o: hit.o, dx: hit.o.x - p.x, dy: hit.o.y - p.y, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
+  if (hit && (hit.kind === 'column' || hit.kind === 'label' || hit.kind === 'stair' || hit.kind === 'item')) { commit(); sel = { kind: hit.kind, id: hit.o.id }; drag = { type: 'move', o: hit.o, dx: hit.o.x - p.x, dy: hit.o.y - p.y, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
   if (hit && hit.kind === 'opening') { commit(); sel = { kind: 'opening', id: hit.o.id }; drag = { type: 'opening', o: hit.o, moved: false }; cv.setPointerCapture(e.pointerId); renderInspector(); draw2D(); return; }
   if (hit && hit.kind === 'wall') {
     sel = { kind: 'wall', id: hit.w.id }; commit();
@@ -1032,7 +1261,7 @@ cv.addEventListener('pointermove', (e) => {
     applyWallOffset(drag.group, { x: vx, y: vy }, 1); drag.moved = true; changed();
     $('#coords').textContent = `сдвиг ${vx >= 0 ? '+' : ''}${vx.toFixed(2)} / ${vy >= 0 ? '+' : ''}${vy.toFixed(2)} м`; return;
   }
-  if (drag && drag.type === 'move') { drag.o.x = rMove(p.x + drag.dx); drag.o.y = rMove(p.y + drag.dy); drag.moved = true; changed(); return; }
+  if (drag && drag.type === 'move') { drag.o.x = rMove(p.x + drag.dx); drag.o.y = rMove(p.y + drag.dy); if (sel && sel.kind === 'item' && !e.altKey) snapItem(drag.o, false); drag.moved = true; changed(); return; }
   if (drag && drag.type === 'ul') { UL.x = drag.x + p.x - drag.px; UL.y = drag.y + p.y - drag.py; draw2D(); return; }
   if (drag && drag.type === 'end') {
     // с Shift угол считается от второго конца стены
@@ -1103,6 +1332,7 @@ function setTool(t) {
     arch: 'Клик по стене ставит проём без двери шириной 0,9 м.',
     slide: 'Клик по стене ставит раздвижную стеклянную дверь шириной 2,4 м, например выход на веранду.',
     column: 'Клик ставит колонну 30 × 30 см. Размер меняется в полях сверху, колонну можно перетаскивать в режиме «Выбор».',
+    item: 'Кликните на чертеже, чтобы поставить предмет. Рядом со стеной он сам встаёт к ней спиной; с зажатым Alt не прилипает. Esc — отмена.',
     stair: 'Протяните прямоугольник лестницы от нижней ступени к верхней: подъём идёт в сторону, куда тянете. Лестница ведёт на этаж выше, в его полу появится проём. Ширину, длину и направление можно поменять сверху.',
     balcony: 'Кликами ставьте точки стеклянного ограждения от стены дома и обратно к ней. Shift даёт углы по 45°. Двойной клик, Esc или правая кнопка заканчивают: внутри появится «Балкон» с террасной доской и без потолка. Высоту стекла и материал любой стены можно поменять сверху.',
     label: 'Клик ставит подпись комнаты. Текст меняется в поле сверху, подпись можно перетаскивать в режиме «Выбор».',
@@ -1139,6 +1369,11 @@ function renderInspector() {
     if (s.type === 'window') html += numField('f-sill', 'Подоконник', s.sill);
     if (s.type === 'door') html += `<button id="f-flipH">Петли с другой стороны</button><button id="f-flipS">Открывать в другую сторону</button>`;
     html += `<button id="f-del" class="warn">Удалить</button>`;
+  } else if (sel && sel.kind === 'item') {
+    const K = CATALOG[s.kind] || {};
+    html += `<span class="pane-title">${K.name || 'Предмет'}</span>` + numField('f-iw', 'Ширина', s.w) + numField('f-id', 'Глубина', s.d) + numField('f-ih', 'Высота', s.h);
+    html += `<label class="field" for="f-ir">Поворот, °<input id="f-ir" type="number" step="15" value="${Math.round(s.rot)}" style="width:64px"></label>`;
+    html += `<button id="f-irot" title="Клавиши [ и ]">↻ 90°</button><button id="f-idup">Дублировать</button><button id="f-del" class="warn">Удалить</button>`;
   } else if (sel && sel.kind === 'stair') {
     const k = stairSteps(s);
     html += `<span class="pane-title">Лестница</span>` + numField('f-sw', 'Ширина', s.w) + numField('f-sl', 'Длина', s.l);
@@ -1180,6 +1415,12 @@ function renderInspector() {
     const fh = document.getElementById('f-flipH'); if (fh) fh.addEventListener('click', () => { commit(); s.flipH = !s.flipH; changed(); });
     const fs = document.getElementById('f-flipS'); if (fs) fs.addEventListener('click', () => { commit(); s.flipS = !s.flipS; changed(); });
   }
+  if (sel && sel.kind === 'item') {
+    bind('f-iw', v => { s.w = clamp(v, 0.1, 6); }); bind('f-id', v => { s.d = clamp(v, 0.1, 6); }); bind('f-ih', v => { s.h = clamp(v, 0.01, 3); });
+    const ir = document.getElementById('f-ir'); if (ir) ir.addEventListener('change', () => { const v = parseFloat(ir.value.replace(',', '.')); if (isFinite(v)) { commit(); s.rot = ((v % 360) + 360) % 360; changed(); } });
+    const ro = document.getElementById('f-irot'); if (ro) ro.addEventListener('click', () => rotateItem(90));
+    const du = document.getElementById('f-idup'); if (du) du.addEventListener('click', () => { commit(); const n = { ...s, id: S.nextId++, x: s.x + 0.3, y: s.y + 0.3 }; S.items.push(n); sel = { kind: 'item', id: n.id }; changed(); });
+  }
   if (sel && sel.kind === 'stair') {
     bind('f-sw', v => { s.w = clamp(v, 0.5, 4); }); bind('f-sl', v => { s.l = clamp(v, 0.8, 12); });
     const rv = document.getElementById('f-srev'); if (rv) rv.addEventListener('click', () => { commit(); s.ang = (s.ang + 180) % 360; changed(); });
@@ -1211,6 +1452,7 @@ function deleteSelected() {
   else if (sel.kind === 'opening') S.openings = S.openings.filter(o => o.id !== sel.id);
   else if (sel.kind === 'column') S.columns = S.columns.filter(o => o.id !== sel.id);
   else if (sel.kind === 'stair') S.stairs = S.stairs.filter(o => o.id !== sel.id);
+  else if (sel.kind === 'item') S.items = S.items.filter(o => o.id !== sel.id);
   else if (sel.kind === 'label') S.labels = S.labels.filter(o => o.id !== sel.id);
   sel = null; changed();
 }
@@ -1247,7 +1489,7 @@ $('#j-load').addEventListener('click', () => {
   try {
     const s = JSON.parse($('#json-text').value);
     if (!validState(s)) throw new Error('bad');
-    commit(); S = normalize({ levels: s.levels, cur: s.cur, walls: s.walls, openings: s.openings, columns: s.columns, labels: s.labels, stairs: s.stairs, geo: s.geo, wallHeight: s.wallHeight, newWallT: s.newWallT, nextId: s.nextId, start: s.start });
+    commit(); S = normalize({ levels: s.levels, cur: s.cur, walls: s.walls, openings: s.openings, columns: s.columns, labels: s.labels, stairs: s.stairs, items: s.items, geo: s.geo, wallHeight: s.wallHeight, newWallT: s.newWallT, nextId: s.nextId, start: s.start });
     sel = null; changed(); fit(); frameOrbit(); modal.hidden = true; toast('План загружен');
   } catch (err) { toast('Не получилось прочитать JSON: нужны поля walls и openings'); }
 });
@@ -1260,14 +1502,17 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
   if (mode === 'walk' && MOVE_KEYS.has(e.code)) { keys.add(e.code); e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'Escape') { if (!modal.hidden) modal.hidden = true; geoModal.hidden = true; roomStart = null; finishChain(); return; }
+  if (e.key === 'Escape') { if (!$('#catalog').hidden) $('#catalog').hidden = true; if (tool === 'item') setTool('select'); if (!modal.hidden) modal.hidden = true; geoModal.hidden = true; roomStart = null; finishChain(); return; }
   const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (ARROWS[e.code] && sel && mode !== 'walk') { e.preventDefault(); const st = e.shiftKey ? 0.1 : 0.01; nudgeSelected(ARROWS[e.code][0] * st, ARROWS[e.code][1] * st); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { if (sel) { e.preventDefault(); deleteSelected(); } return; }
   const map = { KeyV: 'select', KeyW: 'wall', KeyR: 'room', KeyD: 'door', KeyO: 'window', KeyM: 'scale', KeyP: 'arch', KeyS: 'slide', KeyC: 'column', KeyT: 'label', KeyB: 'balcony', KeyL: 'stair' };
+  if (e.code === 'KeyF') { toggleCatalog(); return; }
+  if (e.code === 'BracketRight' || e.code === 'BracketLeft') { if (sel && sel.kind === 'item') { e.preventDefault(); rotateItem(e.code === 'BracketRight' ? 90 : -90); } return; }
   if (map[e.code]) setTool(map[e.code]);
 });
-window.addEventListener('keyup', (e) => { keys.delete(e.code); if (e.key === 'Shift') shiftDown = false; });
+window.addEventListener('keyup', (e) => { keys.delete(e.code); if (e.key === 'Shift') shiftDown = false; if (e.key === 'Alt') { altDown = false; draw2D(); } });
+window.addEventListener('keydown', (e) => { if (e.key === 'Alt') { altDown = true; e.preventDefault(); draw2D(); } });
 window.addEventListener('blur', () => keys.clear());
 
 /* ===================== 3D ===================== */
@@ -1473,6 +1718,7 @@ function build3D() {
     const cm = new THREE.Mesh(rectsGeometry(cutRects(rect, holesHere), H, 1, true, 0), M.ceil); tgt.add(cm); ceilings.push(cm);
   }
     buildStairs(li);
+    for (const it of S.items) buildItem(it, lg);
     levelInfo.push({ g: lg, elev: lg.position.y, colliders, bounds: lb, holes: holesBelow });
   }
   S.cur = cur0; computeRooms(); tgt = group; colliders = levelInfo[mode === 'walk' ? clamp(walkLevel, 0, levelInfo.length - 1) : S.cur].colliders;
