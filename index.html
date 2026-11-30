@@ -202,6 +202,11 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <label class="field" for="g-cut"><input id="g-cut" type="checkbox">Вырезать дом на месте квартиры</label>
       <span class="chip" id="g-tiles-status"></span>
     </div>
+    <div class="row">
+      <label class="field" for="g-dz">Подстроить землю, м<input id="g-dz" type="number" step="0.5" style="width:80px"></label>
+      <button id="g-reground">Посадить на землю заново</button>
+      <span class="chip" id="g-ground-out"></span>
+    </div>
     <div class="row"><label class="field" for="g-on"><input id="g-on" type="checkbox">Солнце по месту и времени</label><span style="flex:1"></span><button id="g-close" class="on">Готово</button></div>
   </div>
 </div>
@@ -251,7 +256,7 @@ function loadState() {
 function validState(s) { return s && Array.isArray(s.walls) && Array.isArray(s.openings); }
 function normalize(s) {
   s.wallHeight = +s.wallHeight || 2.7; s.newWallT = +s.newWallT || 0.15;
-  s.geo = Object.assign({ on: true, lat: 55.7539, lon: 37.6208, tz: 3, north: 0, floor: 1, floorH: 3.0, date: new Date().toISOString().slice(0, 10), hour: 13 }, s.geo || {});
+  s.geo = Object.assign({ on: true, lat: 55.7539, lon: 37.6208, tz: 3, north: 0, floor: 1, floorH: 3.0, dz: 0, date: new Date().toISOString().slice(0, 10), hour: 13 }, s.geo || {});
   s.columns = Array.isArray(s.columns) ? s.columns : []; s.labels = Array.isArray(s.labels) ? s.labels : [];
   s.nextId = Math.max(+s.nextId || 1, ...[...s.walls, ...s.openings, ...s.columns, ...s.labels].map(o => o.id + 1));
   return s;
@@ -1257,7 +1262,7 @@ function build3D() {
   // этаж: земля опускается, под квартирой — корпус дома
   const gy = -Math.max(0, (S.geo.floor || 1) - 1) * (S.geo.floorH || 3) - 0.02;
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); ground.receiveShadow = true; ground.visible = !tiles; group.add(ground);
-  if (gy !== groundY) { groundY = gy; if (tiles) placeTiles(); }
+  if (gy !== groundY) { groundY = gy; if (tiles) placeTiles(true); }
   if (gy < -0.5) box(cx, cz, gy, -0.01, b.x1 - b.x0 + 0.4, b.y1 - b.y0 + 0.4, 0, M.building);
   ceilings = [];
   if (ROOMS.length) {
@@ -1420,21 +1425,21 @@ const fmtHour = (h) => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(
 function fillGeo() {
   const g = S.geo;
   $('#g-lat').value = g.lat; $('#g-lon').value = g.lon; $('#g-tz').value = g.tz; $('#g-north').value = g.north;
-  $('#g-floor').value = g.floor; $('#g-fh').value = g.floorH; $('#g-date').value = g.date; $('#g-hour').value = g.hour; $('#g-on').checked = g.on;
+  $('#g-floor').value = g.floor; $('#g-fh').value = g.floorH; $('#g-date').value = g.date; $('#g-hour').value = g.hour; $('#g-on').checked = g.on; $('#g-dz').value = g.dz || 0;
   $('#g-hour-out').textContent = fmtHour(g.hour); updateSun();
 }
 $('#b-geo').addEventListener('click', () => {
   fillGeo();
   try { $('#g-key').value = localStorage.getItem(KEY_STORE) || ''; } catch (err) {}
   $('#g-tiles').checked = !!S.geo.tiles; $('#g-cut').checked = S.geo.cut !== false;
-  geoModal.hidden = false;
+  showGround(); geoModal.hidden = false;
 });
 
 /* ---------- Реальное окружение: Google Photorealistic 3D Tiles ---------- */
 // Библиотека 3d-tiles-renderer грузится только при включении. Тайлы ставятся так, что точка (lat, lon) оказывается
 // в центре квартиры на уровне земли, а север совпадает с компасом чертежа. Реальный дом на месте квартиры вырезается шейдером.
 const KEY_STORE = 'plan3d.googleKey';
-let tiles = null, tilesRoot = null, groundY = -0.02, groundFix = null, tilesLib = null;
+let tiles = null, tilesRoot = null, groundY = -0.02, groundFix = null, tilesLib = null, tilesAuto = 0;
 const cutU = { cutMin: { value: new THREE.Vector3() }, cutMax: { value: new THREE.Vector3() }, cutOn: { value: 0 } };
 function tilesStatus(t) { const el = document.getElementById('g-tiles-status'); if (el) el.textContent = t; }
 async function startTiles() {
@@ -1456,17 +1461,40 @@ function stopTiles() {
   if (tiles) { tilesRoot.remove(tiles.group); scene.remove(tilesRoot); tiles.dispose(); }
   tiles = null; tilesRoot = null; groundFix = null; $('#credits').hidden = true; need3D = true;
 }
-function placeTiles() {
+function placeTiles(keepAuto) {
   if (!tiles) return;
   const g = S.geo, b = planBounds(), cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2, th = g.north * Math.PI / 180;
   tiles.setLatLonToYUp(g.lat * Math.PI / 180, g.lon * Math.PI / 180);
   // у тайлов X — север, Z — восток; поворачиваем к компасу чертежа
   tilesRoot.rotation.set(0, Math.PI / 2 - th, 0);
-  tilesRoot.position.set(cx, groundY, cz);
-  groundFix = { tries: 0, cx, cz }; updateCut();
+  if (!keepAuto) tilesAuto = 0;
+  tilesRoot.position.set(cx, groundY + tilesAuto + (g.dz || 0), cz);
+  const r0 = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 + 3;
+  groundFix = { tick: 0, n: 0, cx, cz, r0, found: keepAuto ? 1 : 0 }; updateCut();
 }
-// посадка на рельеф: луч сверху вниз в центре квартиры
-const ray = new THREE.Raycaster();
+// Посадка на рельеф. Точка (lat, lon) у тайлов стоит на высоте эллипсоида WGS84, а реальная земля выше или ниже
+// на десятки метров. Меряем высоту лучами сверху по двум кольцам вокруг квартиры (вне выреза, чтобы не попасть
+// в крышу самого дома), берём нижнюю четверть попаданий (крыши соседей отсекаются) и повторяем, пока
+// грузятся всё более точные тайлы: первые, грубые, могут промахиваться по высоте на сотню метров.
+const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+const _o = new THREE.Vector3(), _d = new THREE.Vector3(0, -1, 0);
+function sampleGround() {
+  const f = groundFix, hs = [];
+  tilesRoot.updateMatrixWorld(true);
+  const top = tilesRoot.position.y + 5000;
+  for (const [r, n] of [[f.r0 + 8, 12], [f.r0 + 30, 16]]) {
+    for (let i = 0; i < n; i++) {
+      const a = (i + (r > f.r0 + 10 ? 0.5 : 0)) / n * Math.PI * 2;
+      _o.set(f.cx + Math.cos(a) * r, top, f.cz + Math.sin(a) * r);
+      ray.set(_o, _d); ray.far = 20000;
+      const hit = ray.intersectObject(tiles.group, true)[0];
+      if (hit) hs.push(hit.point.y);
+    }
+  }
+  if (hs.length < 8) return null;
+  hs.sort((x, y) => x - y);
+  return hs[Math.floor(hs.length * 0.25)];
+}
 function fixGround() {
   if (tiles && !tiles.userData_err) {
     const root = tiles.tileSets && tiles.tileSets[tiles.rootURL];
@@ -1476,12 +1504,23 @@ function fixGround() {
     }
   }
   if (!groundFix || !tiles) return;
-  if (++groundFix.tries > 600) { groundFix = null; return; }
-  if (groundFix.tries % 30) return;
-  tilesRoot.updateMatrixWorld(true);
-  ray.set(new THREE.Vector3(groundFix.cx, tilesRoot.position.y + 2000, groundFix.cz), new THREE.Vector3(0, -1, 0));
-  const hit = ray.intersectObject(tiles.group, true)[0];
-  if (hit) { tilesRoot.position.y += groundY - hit.point.y; groundFix = null; tilesStatus('Окружение загружено'); updateCut(); }
+  const f = groundFix;
+  // сначала часто, пока не нашли землю, потом раз в ~2 с, пока подгружаются детальные тайлы (около 2 минут)
+  if (++f.tick % (f.found ? 120 : 20)) return;
+  if (++f.n > 90) { groundFix = null; return; }
+  const e = sampleGround();
+  if (e == null) return;
+  const want = groundY + (S.geo.dz || 0), d = want - e;
+  if (!f.found || Math.abs(d) > 0.15) {
+    tilesAuto += d; tilesRoot.position.y += d; need3D = true;
+    if (!f.found) tilesStatus('Окружение загружено');
+    f.found = 1; updateCut();
+  }
+  showGround();
+}
+function showGround() {
+  const el = document.getElementById('g-ground-out'); if (!el) return;
+  el.textContent = tiles ? 'Авто-поправка ' + (tilesAuto >= 0 ? '+' : '') + tilesAuto.toFixed(1) + ' м' : '';
 }
 function updateCut() {
   const b = planBounds(), pad = 1.5, top = S.wallHeight + 40;
@@ -1500,6 +1539,7 @@ function patchCut(mat) {
   mat.needsUpdate = true;
 }
 $('#g-close').addEventListener('click', () => { geoModal.hidden = true; });
+$('#g-reground').addEventListener('click', () => { if (tiles) { placeTiles(); tilesStatus('Ищу землю…'); } else tilesStatus('Сначала включите окружение'); });
 let geoCommitted = false;
 geoModal.addEventListener('input', (e) => {
   const id = e.target.id, g = S.geo, v = parseFloat(String(e.target.value).replace(',', '.'));
@@ -1516,7 +1556,8 @@ geoModal.addEventListener('input', (e) => {
   if (id === 'g-key') { try { localStorage.setItem(KEY_STORE, e.target.value.trim()); } catch (err) {} }
   if (id === 'g-tiles') { g.tiles = e.target.checked; g.tiles ? startTiles() : stopTiles(); }
   if (id === 'g-cut') { g.cut = e.target.checked; updateCut(); }
-  if (tiles && (id === 'g-lat' || id === 'g-lon' || id === 'g-north' || id === 'g-floor' || id === 'g-fh')) placeTiles();
+  if (id === 'g-dz' && isFinite(v)) { g.dz = clamp(v, -200, 200); if (tiles) placeTiles(true); }
+  if (tiles && (id === 'g-lat' || id === 'g-lon' || id === 'g-north')) placeTiles();
   save(); updateSun(); draw2D();
 });
 geoModal.addEventListener('change', () => { geoCommitted = false; });
