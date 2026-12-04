@@ -1982,7 +1982,7 @@ function fixGround() {
     const root = tiles.tileSets && tiles.tileSets[tiles.rootURL];
     if (root instanceof Error) {
       stopTiles(); S.geo.tiles = false; save(); const cb = document.getElementById('g-tiles'); if (cb) cb.checked = false;
-      tilesStatus('Google отклонил запрос: проверьте ключ, Map Tiles API и ограничения ключа по сайту'); return;
+      tilesStatus('Google отклонил запрос, выясняю причину…'); explainTilesError(); return;
     }
   }
   if (!groundFix || !tiles) return;
@@ -2003,6 +2003,31 @@ function fixGround() {
 function showGround() {
   const el = document.getElementById('g-ground-out'); if (!el) return;
   el.textContent = tiles ? 'Авто-поправка ' + (tilesAuto >= 0 ? '+' : '') + tilesAuto.toFixed(1) + ' м' : '';
+}
+// Библиотека не показывает текст ошибки Google; повторяем запрос корня сами и выводим причину по-русски
+async function explainTilesError() {
+  let key = ''; try { key = localStorage.getItem(KEY_STORE) || ''; } catch (err) {}
+  let msg = '', reason = '', status = 0;
+  try {
+    const r = await fetch('https://tile.googleapis.com/v1/3dtiles/root.json?key=' + encodeURIComponent(key)); status = r.status;
+    const j = await r.json().catch(() => null);
+    if (j && j.error) { msg = j.error.message || ''; const d = (j.error.details || []).find(x => x.reason); reason = d ? d.reason : (j.error.status || ''); }
+  } catch (err) { msg = 'нет ответа от сервера'; }
+  const hints = {
+    API_KEY_HTTP_REFERRER_BLOCKED: 'ключ ограничен по сайтам, а этот адрес в список не входит. Добавьте ' + location.origin + '/* в «Website restrictions» ключа',
+    API_KEY_SERVICE_BLOCKED: 'у ключа в «API restrictions» не разрешён Map Tiles API',
+    SERVICE_DISABLED: 'в проекте выключен Map Tiles API: включите его в APIs & Services → Library',
+    BILLING_DISABLED: 'у проекта не подключён или приостановлен платёжный аккаунт (Billing)',
+    API_KEY_INVALID: 'ключ недействителен: возможно, его удалили или пересоздали',
+    RATE_LIMIT_EXCEEDED: 'превышена квота запросов: проверьте Quotas у Map Tiles API',
+    RESOURCE_EXHAUSTED: 'превышена квота запросов: проверьте Quotas у Map Tiles API',
+  };
+  let t = hints[reason] || '';
+  if (!t && /referer/i.test(msg)) t = hints.API_KEY_HTTP_REFERRER_BLOCKED;
+  if (!t && /billing/i.test(msg)) t = hints.BILLING_DISABLED;
+  if (!t && /not been used|disabled/i.test(msg)) t = hints.SERVICE_DISABLED;
+  if (!t && /quota/i.test(msg)) t = hints.RATE_LIMIT_EXCEEDED;
+  tilesStatus('Google отклонил ключ (' + (status || '—') + '): ' + (t || 'проверьте ключ, Map Tiles API, Billing и ограничения ключа') + (msg ? '. Ответ Google: ' + msg.replace(/key=[\w-]+/g, 'key=…') : ''));
 }
 function updateCut() {
   const b = planBounds(), pad = 1.5, top = S.wallHeight + 40;
