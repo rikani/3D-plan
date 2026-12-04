@@ -1497,9 +1497,16 @@ const modal = $('#modal');
 function planJSON() {
   return JSON.stringify({ format: 'plan3d', version: 2, savedAt: new Date().toISOString(), ...S }, (k, v) => typeof v === 'number' && k !== 'lat' && k !== 'lon' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v, 1);
 }
+let dlApi = null;
+try { if (window.claude && window.claude.use) window.claude.use('downloads').then(x => { dlApi = x; }, () => {}); } catch (err) {}
 function downloadPlan() {
   const d = new Date(), pad = (n) => String(n).padStart(2, '0');
   const name = `plan-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  // внутри артефакта Claude скачивание идёт через его разрешение downloads, на сайте и локально — обычной ссылкой
+  if (dlApi) {
+    dlApi.save({ filename: name, data: planJSON() }).then(() => toast('План сохранён в файл ' + name), (e) => toast(e && e.code === 'declined' ? 'Сохранение отменено' : 'Не удалось сохранить файл' + (e && e.message ? ': ' + e.message : '')));
+    return;
+  }
   const url = URL.createObjectURL(new Blob([planJSON()], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
