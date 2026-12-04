@@ -137,7 +137,10 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
     <button id="b-fit">Вписать план</button>
     <button id="b-sample">Пример</button>
     <button id="b-clear">Очистить</button>
-    <button id="b-json">Сохранить / загрузить</button>
+    <button id="b-save" title="Скачать план файлом .json (Ctrl+S)">Сохранить файл <kbd>Ctrl+S</kbd></button>
+    <button id="b-open" title="Открыть план из файла .json (Ctrl+O)">Открыть файл…</button>
+    <input type="file" id="b-open-file" accept=".json,application/json" hidden>
+    <button id="b-json" title="План текстом JSON: скопировать или вставить">JSON…</button>
   </div>
 </header>
 
@@ -179,10 +182,11 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
 <div class="modal" id="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <h2 id="modal-title">План в формате JSON</h2>
-    <p>Скопируйте текст, чтобы сохранить план. Чтобы загрузить план, вставьте JSON или выберите файл и нажмите «Загрузить».</p>
+    <p>План текстом. Чтобы загрузить, вставьте JSON или выберите файл и нажмите «Загрузить». Скачать файлом проще кнопкой «Сохранить файл» на панели (Ctrl+S).</p>
     <textarea id="json-text" spellcheck="false"></textarea>
     <div class="row">
       <button id="j-copy">Копировать</button>
+      <button id="j-download">Скачать .json</button>
       <button id="j-file-btn">Выбрать файл…</button>
       <input type="file" id="j-file" accept=".json,application/json" hidden>
       <button id="j-load" class="on">Загрузить</button>
@@ -1487,9 +1491,36 @@ $('#b-clear').addEventListener('click', (e) => {
 $('#b-underlay').addEventListener('click', () => $('#ul-file').click());
 $('#ul-file').addEventListener('change', (e) => { loadUnderlayFile(e.target.files[0]); e.target.value = ''; });
 cv.addEventListener('dragover', (e) => { e.preventDefault(); });
-cv.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadUnderlayFile(f); });
+cv.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.json$/i.test(f.name) || f.type === 'application/json') openPlanFile(f); else loadUnderlayFile(f); });
 const modal = $('#modal');
-$('#b-json').addEventListener('click', () => { $('#json-text').value = JSON.stringify({ format: 'plan3d', version: 1, ...S }, null, 1); modal.hidden = false; });
+// Сохранение в файл: координаты округляются до 1 мм (кроме широты/долготы), имя — по дате и времени
+function planJSON() {
+  return JSON.stringify({ format: 'plan3d', version: 2, savedAt: new Date().toISOString(), ...S }, (k, v) => typeof v === 'number' && k !== 'lat' && k !== 'lon' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v, 1);
+}
+function downloadPlan() {
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const name = `plan-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  const url = URL.createObjectURL(new Blob([planJSON()], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast('План сохранён в файл ' + name);
+}
+function loadPlanText(text, from) {
+  try {
+    const s = JSON.parse(text);
+    if (!validState(s)) throw new Error('bad');
+    commit(); S = normalize({ levels: s.levels, cur: s.cur, walls: s.walls, openings: s.openings, columns: s.columns, labels: s.labels, stairs: s.stairs, items: s.items, geo: s.geo, wallHeight: s.wallHeight, newWallT: s.newWallT, nextId: s.nextId, start: s.start });
+    sel = null; changed(); fit(); frameOrbit(); modal.hidden = true; toast(from ? `План загружен из ${from}. Отменить: Ctrl+Z` : 'План загружен');
+    if (S.geo.osm) loadOSM(); else clearOSM(); if (S.geo.sat) startSat(); else stopSat();
+    return true;
+  } catch (err) { toast('Не получилось прочитать план: это не файл плана .json'); return false; }
+}
+function openPlanFile(f) { const r = new FileReader(); r.onload = () => loadPlanText(r.result, f.name); r.readAsText(f); }
+$('#b-save').addEventListener('click', downloadPlan);
+$('#b-open').addEventListener('click', () => $('#b-open-file').click());
+$('#b-open-file').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) openPlanFile(f); e.target.value = ''; });
+$('#b-json').addEventListener('click', () => { $('#json-text').value = planJSON(); modal.hidden = false; });
+$('#j-download').addEventListener('click', downloadPlan);
 $('#j-close').addEventListener('click', () => { modal.hidden = true; });
 $('#j-copy').addEventListener('click', () => {
   const ta = $('#json-text');
@@ -1497,19 +1528,14 @@ $('#j-copy').addEventListener('click', () => {
 });
 $('#j-file-btn').addEventListener('click', () => $('#j-file').click());
 $('#j-file').addEventListener('change', (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $('#json-text').value = r.result; }; r.readAsText(f); });
-$('#j-load').addEventListener('click', () => {
-  try {
-    const s = JSON.parse($('#json-text').value);
-    if (!validState(s)) throw new Error('bad');
-    commit(); S = normalize({ levels: s.levels, cur: s.cur, walls: s.walls, openings: s.openings, columns: s.columns, labels: s.labels, stairs: s.stairs, items: s.items, geo: s.geo, wallHeight: s.wallHeight, newWallT: s.newWallT, nextId: s.nextId, start: s.start });
-    sel = null; changed(); fit(); frameOrbit(); modal.hidden = true; toast('План загружен');
-  } catch (err) { toast('Не получилось прочитать JSON: нужны поля walls и openings'); }
-});
+$('#j-load').addEventListener('click', () => loadPlanText($('#json-text').value));
 
 window.addEventListener('keydown', (e) => {
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea') return;
   if (e.key === 'Shift') shiftDown = true;
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); downloadPlan(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyO') { e.preventDefault(); $('#b-open-file').click(); return; }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
   if (mode === 'walk' && MOVE_KEYS.has(e.code)) { keys.add(e.code); e.preventDefault(); return; }
