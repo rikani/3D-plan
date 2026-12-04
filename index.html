@@ -211,10 +211,11 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <span class="chip" id="g-hour-out"></span>
       <span class="chip" id="g-sun"></span>
     </div>
-    <h2 style="font-size:14px">Спутниковый снимок: MapTiler</h2>
-    <p>Снимок кладётся на землю вокруг квартиры (около 1 км). Нужен бесплатный ключ MapTiler: cloud.maptiler.com → Account → API keys. Ключ хранится только в этом браузере. Работает на сайте, внутри артефакта Claude внешние карты заблокированы.</p>
+    <h2 style="font-size:14px">Спутниковый снимок</h2>
+    <p id="g-sat-help"></p>
     <div class="row">
-      <label class="field" for="g-mtkey">Ключ MapTiler<input id="g-mtkey" type="password" autocomplete="off" spellcheck="false" style="width:220px"></label>
+      <label class="field" for="g-satsrc">Источник<select id="g-satsrc"><option value="esri">Esri World Imagery</option><option value="mapbox">Mapbox Satellite</option><option value="maptiler">MapTiler Satellite</option></select></label>
+      <label class="field" for="g-mtkey"><span id="g-key-label">Ключ</span><input id="g-mtkey" type="password" autocomplete="off" spellcheck="false" style="width:220px"></label>
       <label class="field" for="g-sat"><input id="g-sat" type="checkbox">Показать снимок</label>
       <span class="chip" id="g-sat-status"></span>
     </div>
@@ -1924,7 +1925,7 @@ function fillGeo() {
 $('#b-geo').addEventListener('click', () => {
   fillGeo();
   try { $('#g-key').value = localStorage.getItem(KEY_STORE) || ''; } catch (err) {}
-  $('#g-tiles').checked = !!S.geo.tiles; $('#g-cut').checked = S.geo.cut !== false; $('#g-osm').checked = !!S.geo.osm; $('#g-sat').checked = !!S.geo.sat; try { $('#g-mtkey').value = localStorage.getItem(MT_STORE) || ''; } catch (err) {}
+  $('#g-tiles').checked = !!S.geo.tiles; $('#g-cut').checked = S.geo.cut !== false; $('#g-osm').checked = !!S.geo.osm; $('#g-sat').checked = !!S.geo.sat; fillSatSrc();
   showGround(); geoModal.hidden = false;
 });
 
@@ -2059,7 +2060,30 @@ function patchCut(mat) {
 /* ---------- Спутниковый снимок MapTiler ---------- */
 // Тайлы веб-Меркатора: в центре z18 (~0,3 м на пиксель), вокруг z15. Углы тайла переводятся в метры от точки (lat, lon)
 // и поворачиваются по компасу чертежа так же, как дома OSM.
-const MT_STORE = 'plan3d.maptilerKey', MT_URL = (z, x, y, k) => `https://api.maptiler.com/tiles/satellite-v2/${z}/${x}/${y}.jpg?key=${encodeURIComponent(k)}`;
+// Источники снимков. Esri работает и без ключа (для личного пользования), с ключом ArcGIS — по официальным правилам.
+const SAT = {
+  esri: { name: 'Esri World Imagery', maxZ: 19, keyOpt: true,
+    url: (z, x, y, k) => k ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}?token=${encodeURIComponent(k)}` : `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+    credit: '<a href="https://www.esri.com/" target="_blank" rel="noopener" style="color:#fff">Esri</a>, Maxar, Earthstar Geographics',
+    help: 'Обычно самый чёткий снимок (Maxar, до ~0,3 м). Работает без ключа; для постоянного использования по правилам Esri нужен бесплатный ключ ArcGIS Location Platform (developers.arcgis.com → API keys, доступ к Basemaps).' },
+  mapbox: { name: 'Mapbox Satellite', maxZ: 19,
+    url: (z, x, y, k) => `https://api.mapbox.com/v4/mapbox.satellite/${z}/${x}/${y}@2x.jpg90?access_token=${encodeURIComponent(k)}`,
+    credit: '<a href="https://www.mapbox.com/about/maps/" target="_blank" rel="noopener" style="color:#fff">© Mapbox</a> · <a href="https://www.maxar.com/" target="_blank" rel="noopener" style="color:#fff">© Maxar</a>',
+    help: 'Чёткий снимок Maxar в тайлах 512 px. Нужен бесплатный токен Mapbox (account.mapbox.com → Tokens, публичный pk.…); бесплатно до 750 тысяч тайлов в месяц.' },
+  maptiler: { name: 'MapTiler Satellite', maxZ: 19,
+    url: (z, x, y, k) => `https://api.maptiler.com/tiles/satellite-v2/${z}/${x}/${y}.jpg?key=${encodeURIComponent(k)}`,
+    credit: '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener" style="color:#fff">© MapTiler</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:#fff">© OpenStreetMap</a>',
+    help: 'Нужен бесплатный ключ MapTiler: cloud.maptiler.com → Account → API keys. Вне крупных городов снимок бывает размытым.' },
+};
+const MT_STORE = 'plan3d.maptilerKey';
+const satKeyStore = (src) => src === 'maptiler' ? MT_STORE : 'plan3d.satKey.' + src;
+function getSatKey(src) { try { return localStorage.getItem(satKeyStore(src)) || ''; } catch (err) { return ''; } }
+function fillSatSrc() {
+  const src = S.geo.satSrc || 'esri', P = SAT[src];
+  $('#g-satsrc').value = src; $('#g-mtkey').value = getSatKey(src);
+  $('#g-key-label').textContent = P.keyOpt ? 'Ключ (необязательно)' : 'Ключ';
+  $('#g-sat-help').textContent = 'Снимок кладётся на землю вокруг квартиры (около 1,5 км). ' + P.help + ' Ключ хранится только в этом браузере. Работает на сайте, внутри артефакта Claude внешние карты заблокированы.';
+}
 let satGroup = null, satReq = 0, satTimer = 0;
 const satLoader = new THREE.TextureLoader(); satLoader.setCrossOrigin('anonymous');
 function satStatus(t) { const el = document.getElementById('g-sat-status'); if (el) el.textContent = t; }
@@ -2069,29 +2093,30 @@ const x2lon = (x, z) => x / 2 ** z * 360 - 180;
 const y2lat = (y, z) => { const n = Math.PI - 2 * Math.PI * y / 2 ** z; return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); };
 function startSatSoon() { clearTimeout(satTimer); satTimer = setTimeout(startSat, 800); }
 async function startSat() {
-  let key = ''; try { key = localStorage.getItem(MT_STORE) || ''; } catch (err) {}
-  if (!key) { satStatus('Введите ключ MapTiler'); S.geo.sat = false; $('#g-sat').checked = false; return; }
+  const src = S.geo.satSrc || 'esri', P = SAT[src], key = getSatKey(src);
+  if (!key && !P.keyOpt) { satStatus('Введите ключ ' + P.name); S.geo.sat = false; $('#g-sat').checked = false; return; }
   const my = ++satReq, g = S.geo; satStatus('Загружаю…');
   // пробный запрос центрального тайла: так видно, принят ли ключ
   try {
-    const r = await fetch(MT_URL(18, Math.floor(lon2x(g.lon, 18)), Math.floor(lat2y(g.lat, 18)), key));
+    const r = await fetch(P.url(17, Math.floor(lon2x(g.lon, 17)), Math.floor(lat2y(g.lat, 17)), key));
     if (!r.ok) {
       const t = (await r.text().catch(() => '')).slice(0, 160).replace(/key=[\w-]+/g, 'key=…');
-      if (my === satReq) satStatus(r.status === 403 || r.status === 401 ? `MapTiler отклонил ключ (${r.status}): проверьте ключ и разрешённые адреса (Allowed HTTP origins). ${t}` : `MapTiler ответил ${r.status}. ${t}`);
+      if (my === satReq) satStatus(r.status === 403 || r.status === 401 ? `${P.name} отклонил ключ (${r.status}): проверьте ключ и разрешённые адреса сайта. ${t}` : `${P.name} ответил ${r.status}. ${t}`);
       return;
     }
-  } catch (err) { if (my === satReq) satStatus('Не удалось связаться с MapTiler: здесь внешние запросы заблокированы'); return; }
+  } catch (err) { if (my === satReq) satStatus('Не удалось связаться с ' + P.name + ': здесь внешние запросы заблокированы'); return; }
   if (my !== satReq || !S.geo.sat) return;
-  satKey = key; placeSat();
-  const el = $('#credits'); if (!tiles) { el.hidden = false; el.innerHTML = '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener" style="color:#fff">© MapTiler</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:#fff">© OpenStreetMap</a>'; el.style.pointerEvents = 'auto'; }
+  satOn = { src, key }; placeSat();
+  const el = $('#credits'); if (!tiles) { el.hidden = false; el.innerHTML = P.credit; el.style.pointerEvents = 'auto'; }
   satStatus('Снимок загружен');
 }
-let satKey = '', groundMesh = null;
-function satSig() { const b = planBounds(), g = S.geo; return [((b.x0 + b.x1) / 2).toFixed(2), ((b.y0 + b.y1) / 2).toFixed(2), g.lat, g.lon, g.north].join(); }
+let satOn = null, groundMesh = null;
+function satSig() { const b = planBounds(), g = S.geo; return [((b.x0 + b.x1) / 2).toFixed(2), ((b.y0 + b.y1) / 2).toFixed(2), g.lat, g.lon, g.north, satOn && satOn.src].join(); }
 function placeSat() {
   if (satGroup) { scene.remove(satGroup); satGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); satGroup = null; }
-  if (groundMesh) groundMesh.visible = !tiles && !(S.geo.sat && satKey);
-  if (!S.geo.sat || !satKey) return;
+  if (groundMesh) groundMesh.visible = !tiles && !(S.geo.sat && satOn);
+  if (!S.geo.sat || !satOn) return;
+  const P = SAT[satOn.src], maxAniso = renderer.capabilities.getMaxAnisotropy();
   const g = S.geo, b = planBounds(), cx = (b.x0 + b.x1) / 2, cz = (b.y0 + b.y1) / 2, th = g.north * Math.PI / 180, ct = Math.cos(th), st = Math.sin(th);
   const lat0 = g.lat * Math.PI / 180, kx = 111320 * Math.cos(lat0), ky = 110540;
   const toW = (lat, lon) => { const e = (lon - g.lon) * kx, n = (lat - g.lat) * ky; return new THREE.Vector3(cx + e * ct + n * st, 0, cz + e * st - n * ct); };
@@ -2105,19 +2130,23 @@ function placeSat() {
       geo.setAttribute('position', new THREE.Float32BufferAttribute([nw.x, y, nw.z, ne.x, y, ne.z, sw.x, y, sw.z, se.x, y, se.z], 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2));
       geo.setIndex([0, 2, 1, 1, 2, 3]); geo.computeVertexNormals();
-      const tex = satLoader.load(MT_URL(z, tx, ty, satKey), undefined, undefined, () => {});
-      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+      const tex = satLoader.load(P.url(z, tx, ty, satOn.key), undefined, undefined, () => {});
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso;
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
       m.receiveShadow = true; satGroup.add(m);
     }
   };
   // z18 — примерно 6×6 тайлов по ~125 м; z15 вокруг до ~1,5 км, без середины, перекрытой z18
-  const r18 = 3, f18 = { x0: Math.floor(lon2x(g.lon, 18) - r18), x1: Math.floor(lon2x(g.lon, 18) + r18), y0: Math.floor(lat2y(g.lat, 18) - r18), y1: Math.floor(lat2y(g.lat, 18) + r18) };
-  layer(18, r18, 0, null);
-  layer(15, 1.2, -0.03, (tx, ty) => tx * 8 >= f18.x0 && tx * 8 + 7 <= f18.x1 && ty * 8 >= f18.y0 && ty * 8 + 7 <= f18.y1);
+  // детальный слой в центре, вокруг — всё грубее; тайл грубого слоя пропускается, если полностью закрыт детальным
+  const zi = P.maxZ, frame = (z, r) => ({ z, x0: Math.floor(lon2x(g.lon, z) - r), x1: Math.floor(lon2x(g.lon, z) + r), y0: Math.floor(lat2y(g.lat, z) - r), y1: Math.floor(lat2y(g.lat, z) + r) });
+  const covered = (f, z, tx, ty) => { const k = 2 ** (f.z - z); return tx * k >= f.x0 && (tx + 1) * k - 1 <= f.x1 && ty * k >= f.y0 && (ty + 1) * k - 1 <= f.y1; };
+  const fI = frame(zi, 3.5), f2 = frame(zi - 2, 2.5);
+  layer(zi, 3.5, 0, null);
+  layer(zi - 2, 2.5, -0.15, (tx, ty) => covered(fI, zi - 2, tx, ty));
+  layer(zi - 4, 1.6, -0.35, (tx, ty) => covered(f2, zi - 4, tx, ty));
   scene.add(satGroup);
 }
-function stopSat() { satReq++; satKey = ''; placeSat(); satStatus(''); if (!tiles) { const el = $('#credits'); el.hidden = true; el.style.pointerEvents = 'none'; } }
+function stopSat() { satReq++; satOn = null; placeSat(); satStatus(''); if (!tiles) { const el = $('#credits'); el.hidden = true; el.style.pointerEvents = 'none'; } }
 
 /* ---------- Соседние дома из OpenStreetMap ---------- */
 // Запрос к Overpass API идёт прямо из браузера. Контуры переводятся в метры вокруг точки (lat, lon), которая стоит
@@ -2247,7 +2276,9 @@ geoModal.addEventListener('input', (e) => {
   if (tiles && (id === 'g-lat' || id === 'g-lon' || id === 'g-north')) placeTiles();
   if (g.osm && (id === 'g-lat' || id === 'g-lon')) loadOSMSoon();
   if (g.osm && id === 'g-north') placeOSM();
-  if (id === 'g-mtkey') { try { localStorage.setItem(MT_STORE, e.target.value.trim()); } catch (err) {} }
+  if (id === 'g-mtkey') { try { localStorage.setItem(satKeyStore(g.satSrc || 'esri'), e.target.value.trim()); } catch (err) {} }
+  if (id === 'g-satsrc') { g.satSrc = e.target.value; fillSatSrc(); if (g.sat) startSat(); }
+  if (id === 'g-mtkey' && g.sat) startSatSoon();
   if (id === 'g-sat') { g.sat = e.target.checked; g.sat ? startSat() : stopSat(); }
   if (g.sat && satGroup && (id === 'g-lat' || id === 'g-lon' || id === 'g-north')) startSatSoon();
   save(); updateSun(); draw2D();
