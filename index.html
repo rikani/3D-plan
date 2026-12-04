@@ -218,6 +218,7 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <label class="field" for="g-sat"><input id="g-sat" type="checkbox">Показать снимок</label>
       <span class="chip" id="g-sat-status"></span>
     </div>
+    <div hidden aria-hidden="true">
     <h2 style="font-size:14px">Окружение: Google Photorealistic 3D Tiles</h2>
     <p>Для проектов с платёжным адресом в ЕЭЗ (в том числе Кипр) Google с 2025 года отключил 3D- и спутниковые тайлы: на такой ключ придёт отказ 403.</p>
     <p>Нужен ваш API-ключ Google Cloud с включённым Map Tiles API. Ключ хранится только в этом браузере и не попадает в JSON плана. Работает на сайте (GitHub Pages или локальный сервер), внутри артефакта Claude внешние карты заблокированы.</p>
@@ -231,6 +232,7 @@ main { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; 
       <label class="field" for="g-dz">Подстроить землю, м<input id="g-dz" type="number" step="0.5" style="width:80px"></label>
       <button id="g-reground">Посадить на землю заново</button>
       <span class="chip" id="g-ground-out"></span>
+    </div>
     </div>
     <h2 style="font-size:14px">Соседние дома: OpenStreetMap</h2>
     <p>Контуры домов в радиусе 300 м с высотой или этажностью, если она указана в OSM, иначе 2 этажа по умолчанию. Дома отбрасывают тени по дате и времени выше. Клик по дому в 3D позволяет поправить его высоту. Работает без ключа, на сайте и в локальной копии.</p>
@@ -2289,7 +2291,7 @@ computeRooms();
 renderLevels();
 setTool('select');
 updateButtons(); updateHelp();
-requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); if (S.geo.tiles) startTiles(); if (S.geo.osm) loadOSM(); if (S.geo.sat) startSat(); });
+requestAnimationFrame(() => { resize3D(); fit(); syncTheme(); build3D(); need3D = false; frameOrbit(); tick(); S.geo.tiles = false; try { localStorage.removeItem(KEY_STORE); } catch (err) {} if (S.geo.osm) loadOSM(); if (S.geo.sat) startSat(); });
 window.__plan3d = { get rooms() { return ROOMS.map(r => [r.label ? r.label.text : "?", +r.area.toFixed(2)]); }, get state() { return S; }, get underlay() { return UL; }, view, setMode, setTool };
 </script>
 </html>
